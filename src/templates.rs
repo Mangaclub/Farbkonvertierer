@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
 
+/// Built-in templates compiled into the binary (display name, JSON source).
+pub const BUNDLED_TEMPLATES: &[(&str, &str)] = &[(
+    "PSO Coated v3 · Max Fidelity (Green & Blue)",
+    include_str!("../assets/templates/pso-coated-v3-max-fidelity.json"),
+)];
+
 /// Persisted template wrapper. Plain settings files remain loadable via
 /// `Settings::load_preset` as well.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,6 +54,7 @@ pub enum TemplateInput {
 pub struct TemplateEntry {
     pub name: String,
     pub path: PathBuf,
+    pub builtin: bool,
 }
 
 /// User template directory, overridable with `FARBKONVERTIERER_TEMPLATES_DIR`.
@@ -142,10 +149,44 @@ pub fn list_templates(dir: &Path) -> Vec<TemplateEntry> {
             Some(TemplateEntry {
                 name,
                 path: entry.path(),
+                builtin: false,
             })
         })
         .collect();
     entries.sort_by_key(|a| a.name.to_lowercase());
+    entries
+}
+
+/// Built-in templates available in every installation.
+pub fn bundled_templates() -> Vec<TemplateEntry> {
+    let mut entries: Vec<TemplateEntry> = BUNDLED_TEMPLATES
+        .iter()
+        .map(|(name, _)| TemplateEntry {
+            name: (*name).to_string(),
+            path: PathBuf::from(*name),
+            builtin: true,
+        })
+        .collect();
+    entries.sort_by_key(|a| a.name.to_lowercase());
+    entries
+}
+
+/// Built-in templates merged with user templates; a user template whose
+/// sanitized name matches a built-in overrides that entry.
+pub fn combined_templates(dir: &Path) -> Vec<TemplateEntry> {
+    let mut entries = bundled_templates();
+    for user in list_templates(dir) {
+        let key = sanitize_template_name(&user.name).to_lowercase();
+        if let Some(existing) = entries
+            .iter_mut()
+            .find(|entry| sanitize_template_name(&entry.name).to_lowercase() == key)
+        {
+            *existing = user;
+        } else {
+            entries.push(user);
+        }
+    }
+    entries.sort_by_key(|entry| entry.name.to_lowercase());
     entries
 }
 
@@ -170,28 +211,61 @@ pub fn save_template(dir: &Path, name: &str, template: &Template) -> Result<Path
 pub fn load_template(path: &Path) -> Result<Template> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("Could not read template '{}'", path.display()))?;
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .with_context(|| format!("Template '{}' is not valid JSON", path.display()))?;
-    let file_name = path
+    let fallback_name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Template")
         .to_string();
+    parse_template_text(&text, &path.display().to_string(), &fallback_name)
+}
+
+pub fn load_template_entry(entry: &TemplateEntry) -> Result<Template> {
+    if entry.builtin {
+        let (_, text) = BUNDLED_TEMPLATES
+            .iter()
+            .find(|(name, _)| *name == entry.name)
+            .with_context(|| format!("Unknown built-in template '{}'", entry.name))?;
+        parse_template_text(text, &entry.name, &entry.name)
+    } else {
+        load_template(&entry.path)
+    }
+}
+
+/// Loads a preset from a JSON file, or a built-in template when `source` names one.
+pub fn load_preset_or_bundled(source: &Path) -> Result<Settings> {
+    if source.is_file() {
+        return Settings::load_preset(source);
+    }
+    if let Some(name) = source.to_str() {
+        let wanted = name.trim();
+        if let Some((bundled_name, text)) = BUNDLED_TEMPLATES.iter().find(|(bundled, _)| {
+            bundled.eq_ignore_ascii_case(wanted)
+                || sanitize_template_name(bundled).eq_ignore_ascii_case(wanted)
+        }) {
+            return Ok(parse_template_text(text, bundled_name, bundled_name)?.settings);
+        }
+    }
+    Settings::load_preset(source)
+}
+
+fn parse_template_text(text: &str, label: &str, fallback_name: &str) -> Result<Template> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .with_context(|| format!("Template '{label}' is not valid JSON"))?;
     let mut template: Template = if value.get("settings").is_some() {
         serde_json::from_value(value)
-            .with_context(|| format!("Template '{}' is not a valid template", path.display()))?
+            .with_context(|| format!("Template '{label}' is not a valid template"))?
     } else {
         let settings: Settings = serde_json::from_value(value)
-            .with_context(|| format!("Template '{}' is not valid settings JSON", path.display()))?;
+            .with_context(|| format!("Template '{label}' is not valid settings JSON"))?;
         Template {
-            name: file_name.clone(),
+            name: fallback_name.to_string(),
             settings,
             ..Default::default()
         }
     };
     template.settings.normalize();
     if template.name.trim().is_empty() {
-        template.name = file_name;
+        template.name = fallback_name.to_string();
     }
     Ok(template)
 }
@@ -253,6 +327,71 @@ mod tests {
 
         delete_template(&path).unwrap();
         assert!(list_templates(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_max_fidelity_template_targets_pso_coated_v3() {
+        let entries = bundled_templates();
+        let entry = entries
+            .iter()
+            .find(|e| e.name.contains("Max Fidelity"))
+            .expect("bundled max-fidelity template");
+        assert!(entry.builtin);
+        let template = load_template_entry(entry).unwrap();
+        let s = &template.settings;
+        assert_eq!(s.output_profile, "pso-coated-v3");
+        assert_eq!(s.engine, crate::settings::Engine::Icc);
+        assert_eq!(s.intent, crate::settings::Intent::RelativeColorimetric);
+        assert_eq!(s.gamut, crate::settings::GamutMapping::Profile);
+        assert_eq!(s.ink.tac_limit, 300.0);
+        assert_eq!(s.spots.len(), 2);
+        assert!(
+            s.spots
+                .iter()
+                .all(|spot| spot.enabled && spot.include_neighbors)
+        );
+        assert!(s.spots[0].range_c <= 0.1 && s.spots[1].range_c <= 0.1);
+        assert!(s.spots[1].chroma < 0.0);
+        assert_eq!(s.spots[1].cmyk, [0.0, 0.0, -5.0, 0.0]);
+        assert_eq!(template.input, TemplateInput::Auto);
+    }
+
+    #[test]
+    fn builtin_template_name_works_as_cli_preset() {
+        let name = bundled_templates()[0].name.clone();
+        let from_name = load_preset_or_bundled(Path::new(&name)).unwrap();
+        assert_eq!(from_name.output_profile, "pso-coated-v3");
+        assert_eq!(from_name.spots.len(), 2);
+        let sanitized = sanitize_template_name(&name);
+        let from_sanitized = load_preset_or_bundled(Path::new(&sanitized)).unwrap();
+        assert_eq!(from_sanitized.output_profile, "pso-coated-v3");
+        assert!(load_preset_or_bundled(Path::new("Missing preset.json")).is_err());
+    }
+
+    #[test]
+    fn user_template_overrides_builtin_with_same_name() {
+        let dir = std::env::temp_dir().join("farbkonvertierer-template-override-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let name = bundled_templates()[0].name.clone();
+        let mut settings = Settings::default();
+        settings.ink.tac_limit = 280.0;
+        let template = Template {
+            name: name.clone(),
+            settings,
+            ..Default::default()
+        };
+        save_template(&dir, &name, &template).unwrap();
+        let combined = combined_templates(&dir);
+        let builtins = combined.iter().filter(|entry| entry.builtin).count();
+        assert_eq!(builtins, bundled_templates().len() - 1);
+        let loaded = combined
+            .iter()
+            .find(|entry| !entry.builtin && entry.path.starts_with(&dir))
+            .expect("user override entry");
+        assert_eq!(loaded.name, sanitize_template_name(&name));
+        let template = load_template_entry(loaded).unwrap();
+        assert_eq!(template.settings.ink.tac_limit, 280.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

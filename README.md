@@ -25,6 +25,10 @@
 
 ![Zoom and pan at 100 %](docs/screenshot_zoom.png)
 
+**Built-in PSO Coated v3 max-fidelity template** – loaded from the template dropdown with profile gamut mapping, 300 % TAC and both saturated green/blue spots active; preview mean ΔE2000 improves from 1.05 to 0.93:
+
+![Built-in max-fidelity template](docs/screenshot_template.png)
+
 ## Highlights
 
 - **ICC-based separation** with PSO Coated v3 (FOGRA51), PSO Uncoated v3 (FOGRA52) and eciCMYK v2 (FOGRA53), plus custom input/output `.icc` profiles.
@@ -33,7 +37,7 @@
 - **Selective OKLCh color sliders:** red, orange, yellow, green, cyan, **blue**, violet – hue, saturation and lightness per band, with soft band edges and global controls.
 - **Spot color calibration & eyedropper:** pick any color from the image, then adjust its hue, saturation and lightness in OKLCh. Each spot also provides **direct CMYK influence**: weighted C/M/Y/K channel shifts in percentage points for the matched colors, with a live CMYK/TAC readout for the picked color. Optionally include the lighter/darker gradient and neighboring colors via L/C/h tolerances, soft feather and an interactive dark→light ramp (original vs. corrected); multiple spots are supported and apply in both the preview LUT and exact exports.
 - **Pinned measurement points:** right-click the image to pin a fixed color sample in the Color Space Inspector (numbered marker on the image, up to 12 pins). Each pin shows source RGB16/sRGB, CMYK, TAC, OKLCh target/print, CIELAB D50, ΔE and its ΔE against the current pointer, updated live while moving sliders.
-- **Templates:** save, load and delete named settings templates (input/output profiles, engine/intent/gamut, hue bands, GCR, ink and spot calibrations) in the user config folder; templates are JSON and also loadable by the CLI via `--preset`.
+- **Templates:** save, load and delete named settings templates (input/output profiles, engine/intent/gamut, hue bands, GCR, ink and spot calibrations) in the user config folder; templates are JSON and also loadable by the CLI via `--preset`. A built-in template, **PSO Coated v3 · Max Fidelity (Green & Blue)**, ships with every binary and can be selected in the GUI or passed to the CLI by name.
 - **Ink control:** TAC limit (150–350 %), C/M/Y/K shifts, live TAC bar and hard TAC clamp.
 - **Real-time fidelity metrics:** ΔE2000, ΔEOK, P95, gamut compression and TAC over the whole preview.
 - **Color space inspector:** source RGB (16 bit), CMYK, OKLab/OKLCh (target and print), CIELAB D50, ΔE – exact per pixel under the cursor, plus pinned measurement points.
@@ -43,7 +47,7 @@
 - **Export:** 16-bit and 8-bit CMYK TIFF (uncompressed, with embedded ICC profile; automatically BigTIFF above 4 GiB), soft-proof PNG and four grayscale ink plates, all written incrementally with constant extra memory.
 - **Fast preview:** 65³ CMYK LUT (16-bit nodes, 2.1 MiB) with tetrahedral interpolation; exports compute exact per-pixel values. 1100 px preview refreshed in ~85 ms for 0.76 M pixels; detail regions render from the full-resolution source.
 - **Headless CLI** for conversion, analysis, benchmarking and presets.
-- **Tested:** 46 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, spot weights/gradient neighbors, per-spot CMYK shifts, templates round-trip, classic TIFF/BigTIFF tags, RGB8 storage/resampling, export order, CLI names, zoom clamping) plus one end-to-end CLI test.
+- **Tested:** 49 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, spot weights/gradient neighbors, per-spot CMYK shifts, template round-trip, classic TIFF/BigTIFF tags, RGB8 storage/resampling, export order, CLI names, zoom clamping, built-in max-fidelity template, user override and CLI preset resolution) plus one end-to-end CLI test.
 
 ## Installation
 
@@ -145,7 +149,29 @@ The interface is split into three areas:
 | **Right-click on canvas** | Pins the fixed color at that pixel in the Color Space Inspector (numbered marker, up to 12 pins; `×` removes one, `Clear all` removes all). |
 | **Pick color** / Esc | Eyedropper mode: click a pixel to pick a spot color; `Re-pick anchor` replaces the selected spot's anchor while keeping its adjustments; Esc cancels. |
 | **Spot calibration** | Hue/saturation/lightness sliders for the picked color, plus **Direct CMYK influence** with C/M/Y/K shifts (−100…+100 pp) applied to every color matched by the spot (weighted, before global ink shifts and TAC clamp). Enable **Include lighter/darker gradient & neighbors** to set L/C/h tolerances and soft feather, and click the dark→light ramp to move the anchor. |
-| **Templates** | Name a template and press `Save`; choose one in the dropdown and press `Load`/`Delete` (two-step confirmation). Saved as JSON in the user config directory. |
+| **Templates** | Choose a template in the dropdown and press `Load`. Built-in templates are marked `· built-in` and cannot be deleted; saving under the same name creates a user copy that overrides the built-in entry. Name a template and press `Save` to write it as JSON in the user config directory; `Delete` removes user templates after a two-step confirmation. |
+
+### Built-in fidelity template: PSO Coated v3 · Max Fidelity (Green & Blue)
+
+This built-in template targets the smallest color difference to PSO Coated v3 (FOGRA51), with dedicated high-chroma spots for saturated greens and blues. It uses ICC separation (`engine: icc`), relative colorimetric intent, profile gamut mapping, a 300 % TAC limit and no global ink shifts. Two enabled spot calibrations with `include_neighbors = true` apply targeted pre-compensation:
+
+| Spot | Anchor OKLCh | Ranges (L / C / h) | Correction |
+|---|---|---|---|
+| Saturated greens (fidelity) | L 0.55 · C 0.20 · h 142.5° | ±0.35 / ±0.085 / ±38°, feather 0.35 | chroma −0.02 |
+| Saturated blues (fidelity) | L 0.52 · C 0.20 · h 268.0° | ±0.40 / ±0.10 / ±48°, feather 0.35 | hue −0.5°, chroma −0.17, Y −5 pp |
+
+The narrow chroma window keeps normal in-gamut blues and greens (C ≤ 0.10) untouched while pulling highly saturated colors closer to the proof. Measured on a 9³ sRGB grid and on 88,044 sampled pixels of the demo image (ΔE00, soft proof via A2B + BPC):
+
+| Dataset / region | Local-MINDE default | Profile/Clip default | Max Fidelity template |
+|---|---:|---:|---:|
+| 9³ grid, all | 5.493 | 5.009 | **4.947** |
+| 9³ grid, saturated greens (n=197) | 8.528 | 6.890 | **6.888** |
+| 9³ grid, saturated blues (n=172) | 6.238 | 6.299 | **6.042** (hue 2.23° → 1.81°) |
+| Demo image, all | 1.076 | 1.084 | **1.062** |
+| Demo image, saturated greens (n=1,957) | 10.145 | 8.185 | **8.148** |
+| Demo image, saturated blues (n=66,017) | 0.884 | 0.949 | **0.921** |
+
+CLI: `farbkonvertierer convert input.tif --preset "PSO Coated v3 · Max Fidelity (Green & Blue)" ...` (the sanitized file name `PSO Coated v3 _ Max Fidelity (Green _ Blue)` is also accepted).
 
 ### Zoom & pan for large images
 
@@ -296,11 +322,12 @@ src/
 assets/
   sample.png     Synthetic test image (aurora, blues, skin tones, spectral/gray wedges)
   profiles/      ECI ICC profiles
+  templates/     Built-in template JSON (compiled into the binary)
 docs/
   research.md    Research, algorithms, benchmarks, sources (English)
   forschung.md   Original German research notes
   cross-build.md Notes on cross-compiling Linux/macOS binaries from Windows
-  screenshot.png, screenshot_blau.png, screenshot_zoom.png  GUI screenshots
+  screenshot.png, screenshot_blau.png, screenshot_zoom.png, screenshot_template.png  GUI screenshots
 tests/
   cli_smoke.rs   End-to-end CLI test
 tools/make_sample.py  Reproducible demo image generator
@@ -314,11 +341,11 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-- 46 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, spot calibration weights/neighbor matching, per-spot CMYK channel shifts/clamping, template round-trip and preset compatibility, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, RGB8 storage/resampling, export order, region resampling and zoom clamping.
+- 49 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, spot calibration weights/neighbor matching, per-spot CMYK channel shifts/clamping, template round-trip and preset compatibility, built-in max-fidelity template, user override and CLI preset resolution, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, RGB8 storage/resampling, export order, region resampling and zoom clamping.
 - TIFF validation with Pillow/ImageCms: mode `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, embedded ICC profile (PSO Coated/Uncoated/eciCMYK), loaded with `ImageCms.ImageCmsProfile`.
 - CLI and GUI export tested with the sample image (16-bit CMYK TIFF, soft-proof PNG, four plates; GUI export in a background thread). GUI zoom/pan, 1:1 detail rendering, split divider and zoomed plate views verified interactively.
 - Large-image regression test: a Corel-exported 24,120 × 24,735 px RGB8 TIFF (1.79 GB, 596,608,200 px) opens, analyzes and exports; 8-bit CMYK TIFF (2.39 GB) and 16-bit BigTIFF (4.78 GB) both completed in ~70 s with ~2.1 GB peak working set, and preview/detail resampling took 87 ms / 1.8 ms.
-- GUI feature checks: right-click pin marker and pinned inspector values, eyedropper color picking, spot hue correction (+23° on a picked dark blue) with lighter/darker neighbor gradient, direct spot CMYK shifts (C +35 pp / M −40 pp, picked-color readout updated from 96/77/15/53 % to 100/37/15/53 %), and template save/load via the UI and JSON files.
+- GUI feature checks: right-click pin marker and pinned inspector values, eyedropper color picking, spot hue correction (+23° on a picked dark blue) with lighter/darker neighbor gradient, direct spot CMYK shifts (C +35 pp / M −40 pp, picked-color readout updated from 96/77/15/53 % to 100/37/15/53 %), template save/load via the UI and JSON files, and loading the built-in PSO Coated v3 Max Fidelity template (profiles, spots and slider values verified).
 
 ## Contributing
 

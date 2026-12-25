@@ -32,8 +32,8 @@ use crate::settings::{
     BLUE_BAND, Engine, GamutMapping, HUE_BANDS, HueBandDef, Intent, Settings, SpotAdjust,
 };
 use crate::templates::{
-    Template, TemplateEntry, TemplateInput, delete_template, list_templates, load_template,
-    save_template, templates_dir,
+    Template, TemplateEntry, TemplateInput, combined_templates, delete_template,
+    load_template_entry, save_template, templates_dir,
 };
 
 // ---------------------------------------------------------------------------
@@ -316,7 +316,7 @@ impl App {
                 app.error = Some(format!("Could not load sample image: {e:#}"));
             }
         }
-        app.templates = list_templates(&app.templates_dir);
+        app.refresh_templates();
         app
     }
 
@@ -1312,7 +1312,7 @@ impl App {
     }
 
     fn refresh_templates(&mut self) {
-        self.templates = list_templates(&self.templates_dir);
+        self.templates = combined_templates(&self.templates_dir);
         if let Some(selected) = &self.selected_template {
             if !self.templates.iter().any(|entry| &entry.name == selected) {
                 self.selected_template = None;
@@ -1432,7 +1432,12 @@ impl App {
                     for entry in &self.templates {
                         let selected =
                             self.selected_template.as_deref() == Some(entry.name.as_str());
-                        if ui.selectable_label(selected, &entry.name).clicked() {
+                        let label = if entry.builtin {
+                            format!("{} · built-in", entry.name)
+                        } else {
+                            entry.name.clone()
+                        };
+                        if ui.selectable_label(selected, label).clicked() {
                             self.selected_template = Some(entry.name.clone());
                             self.template_name = entry.name.clone();
                             self.template_confirm_delete = false;
@@ -1448,7 +1453,12 @@ impl App {
             );
             ui.add_space(5.0);
             ui.horizontal_wrapped(|ui| {
-                let has_selected = self.selected_template.is_some();
+                let selected_entry = self.selected_template.as_ref().and_then(|name| {
+                    self.templates.iter().find(|entry| &entry.name == name)
+                });
+                let has_selected = selected_entry.is_some();
+                let can_delete = selected_entry.is_some_and(|entry| !entry.builtin);
+                let is_builtin = selected_entry.is_some_and(|entry| entry.builtin);
                 if ui
                     .add_enabled(has_selected, egui::Button::new("Load"))
                     .on_hover_text("Load the selected template into the current session")
@@ -1459,14 +1469,19 @@ impl App {
                 if ui
                     .add(egui::Button::new(RichText::new("Save").strong()))
                     .on_hover_text(
-                        "Save current settings under this name (overwrites the same name)",
+                        "Save current settings under this name (overwrites the same name; saves a user copy when it matches a built-in template)",
                     )
                     .clicked()
                 {
                     save_requested = true;
                 }
                 if ui
-                    .add_enabled(has_selected, egui::Button::new("Delete"))
+                    .add_enabled(can_delete, egui::Button::new("Delete"))
+                    .on_hover_text(if is_builtin {
+                        "Built-in templates cannot be deleted (save under a new name to make a user copy)"
+                    } else {
+                        "Delete the selected user template"
+                    })
                     .clicked()
                 {
                     self.template_confirm_delete = true;
@@ -1547,7 +1562,7 @@ impl App {
         if load_requested {
             if let Some(name) = self.selected_template.clone() {
                 if let Some(entry) = self.templates.iter().find(|e| e.name == name).cloned() {
-                    match load_template(&entry.path) {
+                    match load_template_entry(&entry) {
                         Ok(template) => {
                             self.error = None;
                             self.apply_template(template);
@@ -1563,16 +1578,22 @@ impl App {
         if delete_requested {
             if let Some(name) = self.selected_template.clone() {
                 if let Some(entry) = self.templates.iter().find(|e| e.name == name).cloned() {
-                    match delete_template(&entry.path) {
-                        Ok(()) => {
-                            self.refresh_templates();
-                            self.selected_template = None;
-                            self.template_name.clear();
-                            self.template_confirm_delete = false;
-                            self.error = None;
-                            self.status = Some(format!("Deleted template '{}'.", name));
+                    if entry.builtin {
+                        self.error = Some("Built-in templates cannot be deleted.".to_string());
+                    } else {
+                        match delete_template(&entry.path) {
+                            Ok(()) => {
+                                self.refresh_templates();
+                                self.selected_template = None;
+                                self.template_name.clear();
+                                self.template_confirm_delete = false;
+                                self.error = None;
+                                self.status = Some(format!("Deleted template '{}'.", name));
+                            }
+                            Err(e) => {
+                                self.error = Some(format!("Could not delete template: {e:#}"))
+                            }
                         }
-                        Err(e) => self.error = Some(format!("Could not delete template: {e:#}")),
                     }
                 }
             }
@@ -3647,7 +3668,7 @@ impl App {
             .resizable(false)
             .default_width(560.0)
             .show(ctx, |ui| {
-                ui.label(RichText::new("Farbkonvertierer 0.4.0").strong().size(18.0).color(TEXT));
+                ui.label(RichText::new("Farbkonvertierer 0.5.0").strong().size(18.0).color(TEXT));
                 ui.label(RichText::new("Color-faithful RGB → CMYK conversion in Rust").color(ACCENT_SOFT).size(12.0));
                 ui.add_space(8.0);
                 ui.label(

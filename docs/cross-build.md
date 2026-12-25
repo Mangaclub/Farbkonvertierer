@@ -90,10 +90,10 @@ codesign --force --sign - target/release/farbkonvertierer   # optional ad-hoc si
 Static checks on the shipped artifacts:
 
 - Linux: ELF64 header, interpreter, `DT_NEEDED` list, glibc version symbols (≤ 2.17), embedded version
-  string `0.4.0`.
+  string `0.5.0`.
 - macOS arm64/x64: Mach-O CPU types (`0x0100000C` / `0x01000007`), load commands, 11 dylib entries,
   deployment targets, flat-lookup bind opcodes for framework symbols, ad-hoc code signature (arm64), and
-  embedded version string `0.4.0`.
+  embedded version string `0.5.0`.
 - Windows: native release build, executed `--version` and conversion checks, Pillow/ImageCms TIFF validation,
   the 597 MP Corel TIFF regression test (load, analysis, 8-bit CMYK TIFF and 16-bit BigTIFF export), GUI
   feature checks (pinned measurements, eyedropper/spot calibration incl. direct C/M/Y/K shifts, templates)

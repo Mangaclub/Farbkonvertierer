@@ -14,7 +14,7 @@ use crate::metrics::{Stats, StatsAccumulator};
 use crate::tiff::CmykTiffWriter;
 
 const BAND_PIXELS: usize = 2 * 1024 * 1024;
-const TIFF_SOFTWARE: &str = "Farbkonvertierer 0.4.0 (Rust)";
+const TIFF_SOFTWARE: &str = "Farbkonvertierer 0.5.0 (Rust)";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct InkSummary {

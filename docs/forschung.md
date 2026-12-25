@@ -346,7 +346,33 @@ bestätigen das bisherige IFD-Layout. Zusätzlich wurde der Großbild-Export am
   `FARBKONVERTIERER_TEMPLATES_DIR`). Namen werden vor der Verwendung als
   Dateiname bereinigt, das Laden normalisiert alle Felder, und
   `Settings::load_preset` akzeptiert den Wrapper ebenfalls, sodass die CLI
-  (`--preset`) GUI-Templates direkt laden kann.
+  (`--preset`) GUI-Templates direkt laden kann. Eingebaute Templates werden
+  per `include_str!` ins Binary kompiliert (`BUNDLED_TEMPLATES`), über
+  `bundled_templates()` gelistet und in der GUI mit den Benutzer-Templates
+  gemischt (ein Benutzer-Template gleichen Namens überschreibt den
+  eingebauten Eintrag; eingebaute Templates sind nicht löschbar).
+  `load_template_entry` lädt beide Quellen, `load_preset_or_bundled` erlaubt
+  der CLI zusätzlich einen eingebauten Template-Namen bzw. dessen bereinigten
+  Dateinamen.
+* **Eingebautes Max-Fidelity-Template (`PSO Coated v3 · Max Fidelity (Green &
+  Blue)`):** Basis sind ICC-Separation, relativ farbmetrisch, Profil-Gamut-
+  Mapping, 300 % TAC und keine globalen Tinten-Shifts. Zwei aktive
+  Hochchroma-Spot-Kalibrierungen mit Nachbarzone wirken als gezielte
+  Vorkompensation: Grün mit Anker OKLCh (L 0,55, C 0,20, h 142,5°), Bereiche
+  L ±0,35 / C ±0,085 / h ±38°, Feather 0,35, Chroma −0,02; Blau mit Anker
+  (0,52, 0,20, 268,0°), L ±0,40 / C ±0,10 / h ±48°, Feather 0,35, Hue −0,5°,
+  Chroma −0,17 und Y −5 pp. Die engen Chroma-Bereiche lassen normale
+  In-Gamut-Blautöne/-Grüntöne (C ≤ 0,10) unberührt und ziehen nur
+  hochgesättigte Farben näher an den Proof. Die Parameter wurden durch eine
+  Gitter-/Bildsuche mit ΔE00-Mittelwert und Hue-Fehler-Penalty gefunden und am
+  Demo-Bild validiert (Softproof über A2B + BPC): Auf einem 9³-sRGB-Gitter
+  sinkt der mittlere ΔE00 von 5,009 (Profil/Clip) bzw. 5,493 (Local-MINDE) auf
+  4,947; gesättigte Blaus von 6,299 auf 6,042 ΔE00 (Hue 2,23° → 1,81°) und
+  Grüns von 6,890 auf 6,888 ΔE00 (Local-MINDE 8,528). Auf 88.044 abgetasteten
+  Demo-Bildpixeln beträgt der mittlere ΔE00 1,062 gegenüber 1,084
+  (Profil/Clip) und 1,076 (Local-MINDE); Grüns verbessern sich von 8,185 auf
+  8,148 ΔE00 (Local-MINDE 10,145), Blaus von 0,949 auf 0,921 ΔE00
+  (Local-MINDE 0,884).
 
 **Tests:** `spot_calibration_matches_anchor_and_optional_gradient`,
 `spot_fields_are_normalized`, `spot_cmyk_shifts_are_weighted_and_clamped`,
@@ -354,8 +380,12 @@ bestätigen das bisherige IFD-Layout. Zusätzlich wurde der Großbild-Export am
 `spot_cmyk_shift_changes_ink_of_picked_color_only` prüfen Anker-Matching,
 Nachbarverlauf, CMYK-Kanal-Shifts, Klemmung und den Converter-Pfad;
 `template_roundtrip_preserves_settings_and_input`,
-`plain_preset_json_can_be_loaded_as_template` und
-`template_names_are_sanitized` decken Persistenz und Preset-Kompatibilität ab.
+`plain_preset_json_can_be_loaded_as_template`,
+`template_names_are_sanitized`,
+`bundled_max_fidelity_template_targets_pso_coated_v3`,
+`builtin_template_name_works_as_cli_preset` und
+`user_template_overrides_builtin_with_same_name` decken Persistenz, das
+eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
 
 ## 3. Grenzen und Ausblick
 

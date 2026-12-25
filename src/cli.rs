@@ -18,6 +18,7 @@ use crate::profiles::{
     load_input_from_icc, load_output_from_path,
 };
 use crate::settings::{BLUE_BAND, Engine, GamutMapping, Intent, Settings, hue_band_index};
+use crate::templates::load_preset_or_bundled;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -57,7 +58,7 @@ pub struct CommonArgs {
     pub engine: Option<Engine>,
     #[arg(long, value_enum)]
     pub gamut: Option<GamutMapping>,
-    /// JSON preset with settings.
+    /// JSON preset/template file, or the name of a built-in template.
     #[arg(long)]
     pub preset: Option<PathBuf>,
     /// Total area coverage in percent (150..350).
@@ -106,7 +107,7 @@ pub struct CommonArgs {
 impl CommonArgs {
     pub fn load_settings(&self) -> Result<Settings> {
         let mut s = match &self.preset {
-            Some(path) => Settings::load_preset(path)?,
+            Some(path) => load_preset_or_bundled(path)?,
             None => Settings::default(),
         };
         if let Some(profile) = &self.profile {

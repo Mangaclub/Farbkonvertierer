@@ -337,6 +337,30 @@ multi-band PNG/plates export validated with Pillow.
   `FARBKONVERTIERER_TEMPLATES_DIR`). Names are sanitized before becoming file
   names, loading normalizes all fields, and `Settings::load_preset` also
   accepts the wrapper so CLI `--preset` can consume GUI templates directly.
+  Built-in templates are compiled into the binary via `include_str!`
+  (`BUNDLED_TEMPLATES`), listed by `bundled_templates()` and merged with user
+  templates in the GUI (a user template with the same name overrides the
+  built-in entry; built-ins cannot be deleted). `load_template_entry` loads
+  either source, and `load_preset_or_bundled` also lets CLI `--preset` accept a
+  built-in template name or its sanitized file name.
+* **Built-in max-fidelity template (`PSO Coated v3 · Max Fidelity (Green &
+  Blue)`):** base settings are ICC separation, relative colorimetric intent,
+  profile gamut mapping, 300 % TAC and no global ink shifts. Two enabled
+  high-chroma spot calibrations with neighbor zones apply a targeted
+  pre-compensation: greens anchored at OKLCh (L 0.55, C 0.20, h 142.5°) with
+  L ±0.35 / C ±0.085 / h ±38°, feather 0.35, chroma −0.02; blues anchored at
+  (0.52, 0.20, 268.0°) with L ±0.40 / C ±0.10 / h ±48°, feather 0.35,
+  hue −0.5°, chroma −0.17 and Y −5 pp. The narrow chroma ranges leave normal
+  in-gamut blues/greens (C ≤ 0.10) unchanged while bringing highly saturated
+  colors closer to the proof. Parameters were found by a grid/sample search
+  minimizing mean ΔE00 with a hue-error penalty and validated on the demo
+  image (soft proof via A2B + BPC): on a 9³ sRGB grid mean ΔE00 falls from
+  5.009 (profile/clip) and 5.493 (Local-MINDE) to 4.947, saturated blues from
+  6.299 to 6.042 ΔE00 (hue error 2.23° → 1.81°) and greens from 6.890 to
+  6.888 ΔE00 (Local-MINDE 8.528). On 88,044 sampled demo-image pixels the mean
+  ΔE00 is 1.062 versus 1.084 (profile/clip) and 1.076 (Local-MINDE); greens
+  improve from 8.185 to 8.148 ΔE00 (Local-MINDE 10.145) and blues from 0.949
+  to 0.921 ΔE00 (Local-MINDE 0.884).
 
 **Tests:** `spot_calibration_matches_anchor_and_optional_gradient`,
 `spot_fields_are_normalized`, `spot_cmyk_shifts_are_weighted_and_clamped`,
@@ -344,8 +368,12 @@ multi-band PNG/plates export validated with Pillow.
 `spot_cmyk_shift_changes_ink_of_picked_color_only` cover anchor matching,
 neighbor gradients, CMYK channel shifts, clamping and the converter path;
 `template_roundtrip_preserves_settings_and_input`,
-`plain_preset_json_can_be_loaded_as_template` and
-`template_names_are_sanitized` cover persistence and preset compatibility.
+`plain_preset_json_can_be_loaded_as_template`,
+`template_names_are_sanitized`,
+`bundled_max_fidelity_template_targets_pso_coated_v3`,
+`builtin_template_name_works_as_cli_preset` and
+`user_template_overrides_builtin_with_same_name` cover persistence, the
+built-in template, CLI preset resolution and user overrides.
 
 ## 3. Limitations and outlook
 

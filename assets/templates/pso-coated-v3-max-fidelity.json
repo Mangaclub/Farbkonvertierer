@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "name": "PSO Coated v3 · Max Fidelity (Green & Blue)",
+  "settings": {
+    "engine": "icc",
+    "intent": "relative-colorimetric",
+    "gamut": "profile",
+    "output_profile": "pso-coated-v3",
+    "spots": [
+      {
+        "enabled": true,
+        "name": "Saturated greens (fidelity)",
+        "swatch": [64, 190, 88],
+        "anchor_l": 0.55,
+        "anchor_c": 0.20,
+        "anchor_h": 142.5,
+        "hue": 0.0,
+        "chroma": -0.02,
+        "lightness": 0.0,
+        "cmyk": [0.0, 0.0, 0.0, 0.0],
+        "include_neighbors": true,
+        "range_l": 0.35,
+        "range_c": 0.085,
+        "range_h": 38.0,
+        "feather": 0.35
+      },
+      {
+        "enabled": true,
+        "name": "Saturated blues (fidelity)",
+        "swatch": [55, 100, 240],
+        "anchor_l": 0.52,
+        "anchor_c": 0.20,
+        "anchor_h": 268.0,
+        "hue": -0.5,
+        "chroma": -0.17,
+        "lightness": 0.0,
+        "cmyk": [0.0, 0.0, -5.0, 0.0],
+        "include_neighbors": true,
+        "range_l": 0.40,
+        "range_c": 0.10,
+        "range_h": 48.0,
+        "feather": 0.35
+      }
+    ],
+    "ink": {
+      "tac_limit": 300.0,
+      "shifts": [0.0, 0.0, 0.0, 0.0]
+    }
+  },
+  "input": {
+    "kind": "auto"
+  }
+}
