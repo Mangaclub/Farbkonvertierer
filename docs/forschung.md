@@ -328,6 +328,15 @@ bestätigen das bisherige IFD-Layout. Zusätzlich wurde der Großbild-Export am
   Streaming-Exporte dieselbe Farbmathematik nutzen. Bei nahezu neutralen
   Farben (`C < 0,02`) wird der Farbton nicht bewertet, um zufällige
   Hue-Zuordnungen zu vermeiden.
+* **Direktes CMYK pro Spot:** Jeder `SpotAdjust` trägt zusätzlich
+  `cmyk: [f32; 4]` Kanal-Shifts in Prozentpunkten (−100…+100) sowie optional
+  die gepickte Quell-RGB für eine Live-CMYK-Anzeige.
+  `Settings::apply_spot_cmyk` addiert dasselbe weiche Spot-Gewicht direkt
+  nach Separation/GCR und vor den globalen Tinten-Shifts und der
+  TAC-Klemmung auf die Tintenkanäle; so bleibt das harte TAC-Limit
+  garantiert und die Tintenkorrektur verläuft über Nachbarn dennoch weich.
+  Die Live-CMYK/TAC-Anzeige der Pipette und die Zahl aktiver Spots (auch
+  reiner CMYK-Spots) folgen dem aktuellen `Converter::report`.
 * **Templates:** Ein Template ist ein JSON-Wrapper um `Settings` plus
   Eingabeprofil-Auswahl (`Auto`, Schlüssel eines eingebauten RGB-Raums oder
   Pfad eines eigenen ICC-Profils). Die Dateien liegen im Plattform-Konfigordner
@@ -340,8 +349,10 @@ bestätigen das bisherige IFD-Layout. Zusätzlich wurde der Großbild-Export am
   (`--preset`) GUI-Templates direkt laden kann.
 
 **Tests:** `spot_calibration_matches_anchor_and_optional_gradient`,
-`spot_fields_are_normalized` und `spot_calibration_changes_picked_color_only`
-prüfen Anker-Matching, Nachbarverlauf, Klemmung und den Converter-Pfad;
+`spot_fields_are_normalized`, `spot_cmyk_shifts_are_weighted_and_clamped`,
+`spot_calibration_changes_picked_color_only` und
+`spot_cmyk_shift_changes_ink_of_picked_color_only` prüfen Anker-Matching,
+Nachbarverlauf, CMYK-Kanal-Shifts, Klemmung und den Converter-Pfad;
 `template_roundtrip_preserves_settings_and_input`,
 `plain_preset_json_can_be_loaded_as_template` und
 `template_names_are_sanitized` decken Persistenz und Preset-Kompatibilität ab.

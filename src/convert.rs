@@ -440,7 +440,8 @@ impl Converter {
 
     #[inline]
     pub fn convert_cmyk(&self, source_rgb: [f32; 3]) -> ConversionCore {
-        let target = self.adjusted_target(source_rgb);
+        let source_oklab = self.transforms.source_to_oklab(source_rgb);
+        let target = self.settings.apply_color(source_oklab);
         let intent = self.settings.effective_intent().index();
         let gamut = self.settings.effective_gamut();
         let path = self.transforms.separation_path;
@@ -458,7 +459,10 @@ impl Converter {
         } else {
             cmyk_initial
         };
-        let cmyk = self.settings.ink.apply(cmyk_pre_ink);
+        let cmyk_spot = self
+            .settings
+            .apply_spot_cmyk(cmyk_pre_ink, source_oklab.to_oklch());
+        let cmyk = self.settings.ink.apply(cmyk_spot);
 
         ConversionCore {
             cmyk,
@@ -979,6 +983,46 @@ mod tests {
         assert!(blue_after.c > blue_before.c);
         let red_shift = crate::color::hue_distance(red_before.h, red_after.h);
         assert!(red_shift < 0.01, "red shift={red_shift}");
+    }
+
+    #[test]
+    fn spot_cmyk_shift_changes_ink_of_picked_color_only() {
+        use crate::settings::SpotAdjust;
+
+        let base = converter(Settings::default());
+        let blue_rgb = [0.1, 0.2, 0.95];
+        let red_rgb = [0.95, 0.1, 0.1];
+        let anchor = base.transforms.source_to_oklab(blue_rgb).to_oklch();
+        let blue_before = base.convert_cmyk(blue_rgb).cmyk;
+        let red_before = base.convert_cmyk(red_rgb).cmyk;
+
+        let shifts = [8.0, -6.0, 4.0, 2.0];
+        let mut settings = Settings::default();
+        settings.spots.push(SpotAdjust {
+            anchor_l: anchor.l,
+            anchor_c: anchor.c,
+            anchor_h: anchor.h,
+            cmyk: shifts,
+            ..Default::default()
+        });
+        let tuned = converter(settings);
+        let blue_after = tuned.convert_cmyk(blue_rgb).cmyk;
+        let red_after = tuned.convert_cmyk(red_rgb).cmyk;
+        for i in 0..4 {
+            let expected = (blue_before[i] + shifts[i] / 100.0).clamp(0.0, 1.0);
+            assert!(
+                (blue_after[i] - expected).abs() < 1e-3,
+                "channel {i}: before={} after={} expected={expected}",
+                blue_before[i],
+                blue_after[i]
+            );
+            assert!(
+                (red_after[i] - red_before[i]).abs() < 1e-4,
+                "red channel {i}: before={} after={}",
+                red_before[i],
+                red_after[i]
+            );
+        }
     }
 
     #[test]

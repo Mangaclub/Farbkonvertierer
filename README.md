@@ -31,7 +31,7 @@
 - **Up-to-date gamut mapping:** OKLCh **Local-MINDE** per CSS Color 4 (ΔEOK JND 0.02, chroma-reducing, hue-preserving) – with profile intent, perceptual and hard clipping for comparison.
 - **Colorimetric GCR optimization:** K follows a GCR curve and CMY is solved by Gauss-Newton against the output profile's A2B tables.
 - **Selective OKLCh color sliders:** red, orange, yellow, green, cyan, **blue**, violet – hue, saturation and lightness per band, with soft band edges and global controls.
-- **Spot color calibration & eyedropper:** pick any color from the image, then adjust its hue, saturation and lightness in OKLCh. Optionally include the lighter/darker gradient and neighboring colors via L/C/h tolerances, soft feather and an interactive dark→light ramp (original vs. corrected); multiple spots are supported and apply in both the preview LUT and exact exports.
+- **Spot color calibration & eyedropper:** pick any color from the image, then adjust its hue, saturation and lightness in OKLCh. Each spot also provides **direct CMYK influence**: weighted C/M/Y/K channel shifts in percentage points for the matched colors, with a live CMYK/TAC readout for the picked color. Optionally include the lighter/darker gradient and neighboring colors via L/C/h tolerances, soft feather and an interactive dark→light ramp (original vs. corrected); multiple spots are supported and apply in both the preview LUT and exact exports.
 - **Pinned measurement points:** right-click the image to pin a fixed color sample in the Color Space Inspector (numbered marker on the image, up to 12 pins). Each pin shows source RGB16/sRGB, CMYK, TAC, OKLCh target/print, CIELAB D50, ΔE and its ΔE against the current pointer, updated live while moving sliders.
 - **Templates:** save, load and delete named settings templates (input/output profiles, engine/intent/gamut, hue bands, GCR, ink and spot calibrations) in the user config folder; templates are JSON and also loadable by the CLI via `--preset`.
 - **Ink control:** TAC limit (150–350 %), C/M/Y/K shifts, live TAC bar and hard TAC clamp.
@@ -43,7 +43,7 @@
 - **Export:** 16-bit and 8-bit CMYK TIFF (uncompressed, with embedded ICC profile; automatically BigTIFF above 4 GiB), soft-proof PNG and four grayscale ink plates, all written incrementally with constant extra memory.
 - **Fast preview:** 65³ CMYK LUT (16-bit nodes, 2.1 MiB) with tetrahedral interpolation; exports compute exact per-pixel values. 1100 px preview refreshed in ~85 ms for 0.76 M pixels; detail regions render from the full-resolution source.
 - **Headless CLI** for conversion, analysis, benchmarking and presets.
-- **Tested:** 44 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, spot weights/gradient neighbors, templates round-trip, classic TIFF/BigTIFF tags, RGB8 storage/resampling, export order, CLI names, zoom clamping) plus one end-to-end CLI test.
+- **Tested:** 46 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, spot weights/gradient neighbors, per-spot CMYK shifts, templates round-trip, classic TIFF/BigTIFF tags, RGB8 storage/resampling, export order, CLI names, zoom clamping) plus one end-to-end CLI test.
 
 ## Installation
 
@@ -144,7 +144,7 @@ The interface is split into three areas:
 | **Zoom toolbar** | `−` / `+`, current display percentage, `Fit` (0), `1:1` (1, one image pixel per physical screen pixel). Double-click the canvas to fit. |
 | **Right-click on canvas** | Pins the fixed color at that pixel in the Color Space Inspector (numbered marker, up to 12 pins; `×` removes one, `Clear all` removes all). |
 | **Pick color** / Esc | Eyedropper mode: click a pixel to pick a spot color; `Re-pick anchor` replaces the selected spot's anchor while keeping its adjustments; Esc cancels. |
-| **Spot calibration** | Hue/saturation/lightness sliders for the picked color; enable **Include lighter/darker gradient & neighbors** to set L/C/h tolerances and soft feather, and click the dark→light ramp to move the anchor. |
+| **Spot calibration** | Hue/saturation/lightness sliders for the picked color, plus **Direct CMYK influence** with C/M/Y/K shifts (−100…+100 pp) applied to every color matched by the spot (weighted, before global ink shifts and TAC clamp). Enable **Include lighter/darker gradient & neighbors** to set L/C/h tolerances and soft feather, and click the dark→light ramp to move the anchor. |
 | **Templates** | Name a template and press `Save`; choose one in the dropdown and press `Load`/`Delete` (two-step confirmation). Saved as JSON in the user config directory. |
 
 ### Zoom & pan for large images
@@ -314,11 +314,11 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-- 44 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, spot calibration weights/neighbor matching, template round-trip and preset compatibility, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, RGB8 storage/resampling, export order, region resampling and zoom clamping.
+- 46 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, spot calibration weights/neighbor matching, per-spot CMYK channel shifts/clamping, template round-trip and preset compatibility, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, RGB8 storage/resampling, export order, region resampling and zoom clamping.
 - TIFF validation with Pillow/ImageCms: mode `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, embedded ICC profile (PSO Coated/Uncoated/eciCMYK), loaded with `ImageCms.ImageCmsProfile`.
 - CLI and GUI export tested with the sample image (16-bit CMYK TIFF, soft-proof PNG, four plates; GUI export in a background thread). GUI zoom/pan, 1:1 detail rendering, split divider and zoomed plate views verified interactively.
 - Large-image regression test: a Corel-exported 24,120 × 24,735 px RGB8 TIFF (1.79 GB, 596,608,200 px) opens, analyzes and exports; 8-bit CMYK TIFF (2.39 GB) and 16-bit BigTIFF (4.78 GB) both completed in ~70 s with ~2.1 GB peak working set, and preview/detail resampling took 87 ms / 1.8 ms.
-- GUI feature checks: right-click pin marker and pinned inspector values, eyedropper color picking, spot hue correction (+23° on a picked dark blue) with lighter/darker neighbor gradient, and template save/load via the UI and JSON files.
+- GUI feature checks: right-click pin marker and pinned inspector values, eyedropper color picking, spot hue correction (+23° on a picked dark blue) with lighter/darker neighbor gradient, direct spot CMYK shifts (C +35 pp / M −40 pp, picked-color readout updated from 96/77/15/53 % to 100/37/15/53 %), and template save/load via the UI and JSON files.
 
 ## Contributing
 

@@ -321,6 +321,14 @@ multi-band PNG/plates export validated with Pillow.
   target LUT, detail overlays, the inspector and exact streaming exports share
   the same color math. Spot weights are hue-neutral for near-gray colors
   (`C < 0.02`) to avoid arbitrary hue matching.
+* **Direct CMYK per spot:** each `SpotAdjust` also carries `cmyk: [f32; 4]`
+  channel shifts in percentage points (−100…+100) and optionally the picked
+  source RGB for a live CMYK readout. `Settings::apply_spot_cmyk` adds the
+  same soft spot weight to each ink channel right after separation/GCR and
+  before the global ink shifts and TAC clamp, so the hard TAC limit remains
+  guaranteed while per-color ink corrections stay smooth across neighbors.
+  Both the picker's live CMYK/TAC display and the number of active spots
+  (including CMYK-only spots) follow the current `Converter::report`.
 * **Templates:** a template is a JSON wrapper around `Settings` plus an input
   selection (`Auto`, built-in RGB space key, or custom ICC path). Files live in
   the platform config folder (`%APPDATA%\Farbkonvertierer\templates`,
@@ -331,8 +339,10 @@ multi-band PNG/plates export validated with Pillow.
   accepts the wrapper so CLI `--preset` can consume GUI templates directly.
 
 **Tests:** `spot_calibration_matches_anchor_and_optional_gradient`,
-`spot_fields_are_normalized` and `spot_calibration_changes_picked_color_only`
-cover anchor matching, neighbor gradients, clamping and the converter path;
+`spot_fields_are_normalized`, `spot_cmyk_shifts_are_weighted_and_clamped`,
+`spot_calibration_changes_picked_color_only` and
+`spot_cmyk_shift_changes_ink_of_picked_color_only` cover anchor matching,
+neighbor gradients, CMYK channel shifts, clamping and the converter path;
 `template_roundtrip_preserves_settings_and_input`,
 `plain_preset_json_can_be_loaded_as_template` and
 `template_names_are_sanitized` cover persistence and preset compatibility.

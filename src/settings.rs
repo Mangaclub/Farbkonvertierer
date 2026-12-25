@@ -342,12 +342,17 @@ pub struct SpotAdjust {
     pub anchor_l: f32,
     pub anchor_c: f32,
     pub anchor_h: f32,
+    /// Optional source RGB of the picked pixel for live CMYK previews.
+    pub anchor_rgb: Option<[f32; 3]>,
     /// Hue shift in degrees (-45..+45).
     pub hue: f32,
     /// Saturation/chroma factor (-1..+1).
     pub chroma: f32,
     /// Lightness shift in OKLab L (-0.25..+0.25).
     pub lightness: f32,
+    /// Direct weighted CMYK channel shifts in percentage points (-100..+100),
+    /// applied before global ink shifts and the TAC clamp.
+    pub cmyk: [f32; 4],
     /// Whether the lighter/darker gradient and neighboring colors are included.
     pub include_neighbors: bool,
     /// Half-open tolerance around the anchor when `include_neighbors` is on.
@@ -367,9 +372,11 @@ impl Default for SpotAdjust {
             anchor_l: 0.6,
             anchor_c: 0.12,
             anchor_h: 240.0,
+            anchor_rgb: None,
             hue: 0.0,
             chroma: 0.0,
             lightness: 0.0,
+            cmyk: [0.0; 4],
             include_neighbors: false,
             range_l: 0.18,
             range_c: 0.10,
@@ -380,9 +387,17 @@ impl Default for SpotAdjust {
 }
 
 impl SpotAdjust {
+    pub fn has_oklch_adjust(&self) -> bool {
+        self.enabled
+            && (self.hue.abs() >= 1e-4 || self.chroma.abs() >= 1e-4 || self.lightness.abs() >= 1e-4)
+    }
+
+    pub fn has_cmyk_adjust(&self) -> bool {
+        self.enabled && self.cmyk.iter().any(|v| v.abs() >= 1e-4)
+    }
+
     pub fn is_neutral(&self) -> bool {
-        !self.enabled
-            || (self.hue.abs() < 1e-4 && self.chroma.abs() < 1e-4 && self.lightness.abs() < 1e-4)
+        !self.has_oklch_adjust() && !self.has_cmyk_adjust()
     }
 
     pub fn anchor_oklch(&self) -> Oklch {
@@ -433,9 +448,9 @@ impl SpotAdjust {
         }
     }
 
-    /// Applies this spot correction to a color and returns the adjusted OKLCh.
+    /// Applies this spot's OKLCh correction to a color and returns the adjusted OKLCh.
     pub fn adjusted_lch(&self, source: Oklch) -> Oklch {
-        if self.is_neutral() {
+        if !self.has_oklch_adjust() {
             return source;
         }
         let w = self.weight(source);
@@ -588,9 +603,17 @@ impl Settings {
             s.anchor_l = s.anchor_l.clamp(0.0, 1.0);
             s.anchor_c = s.anchor_c.clamp(0.0, 0.45);
             s.anchor_h = s.anchor_h.rem_euclid(360.0);
+            if let Some(rgb) = &mut s.anchor_rgb {
+                for v in rgb.iter_mut() {
+                    *v = v.clamp(0.0, 1.0);
+                }
+            }
             s.hue = s.hue.clamp(-45.0, 45.0);
             s.chroma = s.chroma.clamp(-1.0, 1.0);
             s.lightness = s.lightness.clamp(-0.25, 0.25);
+            for v in &mut s.cmyk {
+                *v = v.clamp(-100.0, 100.0);
+            }
             s.range_l = s.range_l.clamp(0.01, 0.5);
             s.range_c = s.range_c.clamp(0.01, 0.35);
             s.range_h = s.range_h.clamp(1.0, 180.0);
@@ -646,13 +669,13 @@ impl Settings {
     /// Spot weights always match against the unmodified source color.
     pub fn apply_color(&self, source: Oklab) -> Oklab {
         let adjusted = self.hue.apply(source);
-        if !self.spots.iter().any(|s| !s.is_neutral()) {
+        if !self.spots.iter().any(|s| s.has_oklch_adjust()) {
             return adjusted;
         }
         let src = source.to_oklch();
         let mut lch = adjusted.to_oklch();
         for spot in &self.spots {
-            if spot.is_neutral() {
+            if !spot.has_oklch_adjust() {
                 continue;
             }
             let w = spot.weight(src);
@@ -668,6 +691,27 @@ impl Settings {
             h: lch.h.rem_euclid(360.0),
         }
         .to_oklab()
+    }
+
+    /// Weighted direct CMYK channel shifts for every spot matching the source
+    /// color. Applied after separation and before global ink shifts/TAC clamp.
+    pub fn apply_spot_cmyk(&self, mut cmyk: [f32; 4], source: Oklch) -> [f32; 4] {
+        if !self.spots.iter().any(|s| s.has_cmyk_adjust()) {
+            return cmyk;
+        }
+        for spot in &self.spots {
+            if !spot.has_cmyk_adjust() {
+                continue;
+            }
+            let w = spot.weight(source);
+            if w <= 1e-5 {
+                continue;
+            }
+            for i in 0..4 {
+                cmyk[i] += w * spot.cmyk[i] / 100.0;
+            }
+        }
+        cmyk.map(|v| v.clamp(0.0, 1.0))
     }
 
     pub fn active_spots(&self) -> usize {
@@ -733,26 +777,37 @@ impl Settings {
             ));
         }
         for spot in self.spots.iter().filter(|s| !s.is_neutral()) {
-            parts.push(format!(
-                "spot#{:02X}{:02X}{:02X}:h{:+} c{:+}% l{:+}%{}",
-                spot.swatch[0],
-                spot.swatch[1],
-                spot.swatch[2],
-                spot.hue.round(),
-                (spot.chroma * 100.0).round(),
-                (spot.lightness * 100.0).round(),
-                if spot.include_neighbors {
-                    format!(
-                        " nbr:L±{:.2} C±{:.2} h±{:.0}° soft{:.0}%",
-                        spot.range_l,
-                        spot.range_c,
-                        spot.range_h,
-                        spot.feather * 100.0
-                    )
-                } else {
-                    String::new()
-                }
-            ));
+            let mut desc = format!(
+                "spot#{:02X}{:02X}{:02X}",
+                spot.swatch[0], spot.swatch[1], spot.swatch[2]
+            );
+            if spot.has_oklch_adjust() {
+                desc.push_str(&format!(
+                    ":h{:+} c{:+}% l{:+}%",
+                    spot.hue.round(),
+                    (spot.chroma * 100.0).round(),
+                    (spot.lightness * 100.0).round()
+                ));
+            }
+            if spot.has_cmyk_adjust() {
+                desc.push_str(&format!(
+                    ":cmyk{:+}/{:+}/{:+}/{:+}pp",
+                    spot.cmyk[0].round(),
+                    spot.cmyk[1].round(),
+                    spot.cmyk[2].round(),
+                    spot.cmyk[3].round()
+                ));
+            }
+            if spot.include_neighbors {
+                desc.push_str(&format!(
+                    " nbr:L±{:.2} C±{:.2} h±{:.0}° soft{:.0}%",
+                    spot.range_l,
+                    spot.range_c,
+                    spot.range_h,
+                    spot.feather * 100.0
+                ));
+            }
+            parts.push(desc);
         }
         if !self.ink.is_neutral() {
             parts.push(format!(
@@ -881,6 +936,80 @@ mod tests {
     }
 
     #[test]
+    fn spot_cmyk_shifts_are_weighted_and_clamped() {
+        let anchor = Oklch {
+            l: 0.6,
+            c: 0.15,
+            h: 264.0,
+        };
+        let spot = SpotAdjust {
+            anchor_l: anchor.l,
+            anchor_c: anchor.c,
+            anchor_h: anchor.h,
+            cmyk: [10.0, -20.0, 5.0, 15.0],
+            ..Default::default()
+        };
+        assert!(!spot.is_neutral());
+        assert!(!spot.has_oklch_adjust());
+        assert!(spot.has_cmyk_adjust());
+        assert_eq!(spot.adjusted_lch(anchor), anchor);
+
+        let settings = Settings {
+            spots: vec![spot.clone()],
+            ..Default::default()
+        };
+        let base = [0.5, 0.5, 0.4, 0.2];
+        let at_anchor = settings.apply_spot_cmyk(base, anchor);
+        assert!((at_anchor[0] - 0.6).abs() < 1e-5, "{at_anchor:?}");
+        assert!((at_anchor[1] - 0.3).abs() < 1e-5, "{at_anchor:?}");
+        assert!((at_anchor[2] - 0.45).abs() < 1e-5, "{at_anchor:?}");
+        assert!((at_anchor[3] - 0.35).abs() < 1e-5, "{at_anchor:?}");
+        let far = Oklch { h: 30.0, ..anchor };
+        assert_eq!(settings.apply_spot_cmyk(base, far), base);
+
+        let mut neighbor_spot = spot.clone();
+        neighbor_spot.include_neighbors = true;
+        neighbor_spot.range_l = 0.18;
+        neighbor_spot.range_c = 0.08;
+        neighbor_spot.range_h = 25.0;
+        neighbor_spot.feather = 0.5;
+        let neighbor_settings = Settings {
+            spots: vec![neighbor_spot],
+            ..Default::default()
+        };
+        let lighter = Oklch { l: 0.68, ..anchor };
+        let at_lighter = neighbor_settings.apply_spot_cmyk(base, lighter);
+        for i in 0..4 {
+            assert!(
+                at_lighter[i] > base[i].min(at_anchor[i]) - 1e-5
+                    && at_lighter[i] < base[i].max(at_anchor[i]) + 1e-5,
+                "channel {i}: base={} lighter={} anchor={}",
+                base[i],
+                at_lighter[i],
+                at_anchor[i]
+            );
+        }
+
+        let mut disabled = spot.clone();
+        disabled.enabled = false;
+        assert!(disabled.is_neutral());
+        let disabled_settings = Settings {
+            spots: vec![disabled],
+            ..Default::default()
+        };
+        assert_eq!(disabled_settings.apply_spot_cmyk(base, anchor), base);
+
+        let mut huge = spot;
+        huge.cmyk = [100.0; 4];
+        let huge_settings = Settings {
+            spots: vec![huge],
+            ..Default::default()
+        };
+        let clamped = huge_settings.apply_spot_cmyk([0.99, 0.0, 0.0, 0.0], anchor);
+        assert_eq!(clamped, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
     fn spot_fields_are_normalized() {
         let mut s = Settings {
             spots: vec![SpotAdjust {
@@ -891,6 +1020,7 @@ mod tests {
                 hue: 90.0,
                 chroma: 5.0,
                 lightness: -2.0,
+                cmyk: [150.0, -150.0, 50.0, -0.5],
                 range_l: 0.0,
                 range_c: 9.0,
                 range_h: 0.0,
@@ -908,6 +1038,7 @@ mod tests {
         assert_eq!(spot.hue, 45.0);
         assert_eq!(spot.chroma, 1.0);
         assert_eq!(spot.lightness, -0.25);
+        assert_eq!(spot.cmyk, [100.0, -100.0, 50.0, -0.5]);
         assert_eq!(spot.range_l, 0.01);
         assert_eq!(spot.range_c, 0.35);
         assert_eq!(spot.range_h, 1.0);

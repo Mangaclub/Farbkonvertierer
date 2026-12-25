@@ -217,6 +217,8 @@ mod tests {
             anchor_c: 0.15,
             anchor_h: 264.0,
             hue: 12.0,
+            cmyk: [5.0, -3.0, 2.0, 1.0],
+            anchor_rgb: Some([0.1, 0.2, 0.8]),
             include_neighbors: true,
             range_l: 0.2,
             ..Default::default()
@@ -236,6 +238,8 @@ mod tests {
         assert_eq!(loaded.settings.hue.global_hue, 5.0);
         assert_eq!(loaded.settings.spots.len(), 1);
         assert_eq!(loaded.settings.spots[0].hue, 12.0);
+        assert_eq!(loaded.settings.spots[0].cmyk, [5.0, -3.0, 2.0, 1.0]);
+        assert_eq!(loaded.settings.spots[0].anchor_rgb, Some([0.1, 0.2, 0.8]));
         assert!(loaded.settings.spots[0].include_neighbors);
         assert_eq!(loaded.input, template.input);
 

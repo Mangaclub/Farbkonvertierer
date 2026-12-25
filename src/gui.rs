@@ -927,6 +927,7 @@ impl App {
             spot.anchor_l = lch.l;
             spot.anchor_c = lch.c;
             spot.anchor_h = lch.h;
+            spot.anchor_rgb = Some(source_f32);
             spot.swatch = swatch;
             spot.name = name.clone();
             self.status = Some(format!(
@@ -945,6 +946,7 @@ impl App {
                 anchor_l: lch.l,
                 anchor_c: lch.c,
                 anchor_h: lch.h,
+                anchor_rgb: Some(source_f32),
                 ..Default::default()
             });
             self.selected_spot = Some(self.settings.spots.len() - 1);
@@ -2088,6 +2090,11 @@ impl App {
             return;
         };
         let mut spot = self.settings.spots[idx].clone();
+        let anchor_report = match (self.converter.as_ref(), spot.anchor_rgb) {
+            (Some(conv), Some(rgb)) => Some(conv.report(rgb)),
+            _ => None,
+        };
+        let tac_limit = self.settings.ink.tac_limit;
         let mut delete_spot = false;
         card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2111,6 +2118,7 @@ impl App {
                             anchor_l: anchor.anchor_l,
                             anchor_c: anchor.anchor_c,
                             anchor_h: anchor.anchor_h,
+                            anchor_rgb: anchor.anchor_rgb,
                             include_neighbors: anchor.include_neighbors,
                             range_l: anchor.range_l,
                             range_c: anchor.range_c,
@@ -2146,6 +2154,39 @@ impl App {
                 .size(10.4)
                 .color(DIM),
             );
+            if let Some(rep) = anchor_report {
+                ui.add_space(5.0);
+                ui.label(
+                    RichText::new("Picked color CMYK (current)")
+                        .size(10.4)
+                        .color(MUTED),
+                );
+                ui.add_space(3.0);
+                ink_bar(ui, rep.core.cmyk);
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (i, color) in INK_COLORS.iter().enumerate() {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {:.1}%",
+                                ["C", "M", "Y", "K"][i],
+                                rep.core.cmyk[i] * 100.0
+                            ))
+                            .size(10.6)
+                            .color(*color),
+                        );
+                    }
+                    ui.label(
+                        RichText::new(format!("TAC {:.1}%", rep.tac_pct))
+                            .size(10.6)
+                            .color(if rep.tac_pct > tac_limit + 0.5 {
+                                WARN
+                            } else {
+                                TEXT
+                            }),
+                    );
+                });
+            }
             ui.add_space(6.0);
 
             let grad_hue =
@@ -2308,6 +2349,45 @@ impl App {
                     .color(DIM),
                 );
             }
+
+            ui.add_space(7.0);
+            ui.separator();
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Direct CMYK influence")
+                    .strong()
+                    .size(11.2)
+                    .color(ACCENT_SOFT),
+            );
+            ui.label(
+                RichText::new(
+                    "Weighted channel shifts in percentage points for colors matched by this spot (applied before global ink shifts and TAC clamp).",
+                )
+                .size(10.0)
+                .color(DIM),
+            );
+            ui.add_space(3.0);
+            let ink_gradients = ink_channel_gradients();
+            for i in 0..4 {
+                let mut v = spot.cmyk[i];
+                if gradient_slider(
+                    ui,
+                    &format!("{} ({})", INK_NAMES[i], ["C", "M", "Y", "K"][i]),
+                    &mut v,
+                    -100.0..=100.0,
+                    1.0,
+                    0.0,
+                    " pp",
+                    0,
+                    &ink_gradients[i],
+                ) {
+                    spot.cmyk[i] = v;
+                    changed = true;
+                }
+                if i < 3 {
+                    ui.add_space(2.0);
+                }
+            }
         });
         if delete_spot {
             self.settings.spots.remove(idx);
@@ -2419,24 +2499,7 @@ impl App {
                 changed = true;
             }
             ui.add_space(2.0);
-            let colors: [Vec<Color32>; 4] = [
-                vec![
-                    Color32::from_rgb(235, 247, 250),
-                    Color32::from_rgb(0, 158, 224),
-                ],
-                vec![
-                    Color32::from_rgb(250, 235, 245),
-                    Color32::from_rgb(214, 0, 122),
-                ],
-                vec![
-                    Color32::from_rgb(250, 247, 225),
-                    Color32::from_rgb(244, 214, 0),
-                ],
-                vec![
-                    Color32::from_rgb(236, 238, 242),
-                    Color32::from_rgb(28, 31, 40),
-                ],
-            ];
+            let colors = ink_channel_gradients();
             for i in 0..4 {
                 let mut v = self.settings.ink.shifts[i];
                 if gradient_slider(
@@ -3584,7 +3647,7 @@ impl App {
             .resizable(false)
             .default_width(560.0)
             .show(ctx, |ui| {
-                ui.label(RichText::new("Farbkonvertierer 0.3.0").strong().size(18.0).color(TEXT));
+                ui.label(RichText::new("Farbkonvertierer 0.4.0").strong().size(18.0).color(TEXT));
                 ui.label(RichText::new("Color-faithful RGB → CMYK conversion in Rust").color(ACCENT_SOFT).size(12.0));
                 ui.add_space(8.0);
                 ui.label(
@@ -4006,6 +4069,27 @@ fn tac_gradient() -> Vec<Color32> {
         Color32::from_rgb(44, 54, 112),
         Color32::from_rgb(112, 48, 96),
         Color32::from_rgb(186, 56, 62),
+    ]
+}
+
+fn ink_channel_gradients() -> [Vec<Color32>; 4] {
+    [
+        vec![
+            Color32::from_rgb(235, 247, 250),
+            Color32::from_rgb(0, 158, 224),
+        ],
+        vec![
+            Color32::from_rgb(250, 235, 245),
+            Color32::from_rgb(214, 0, 122),
+        ],
+        vec![
+            Color32::from_rgb(250, 247, 225),
+            Color32::from_rgb(244, 214, 0),
+        ],
+        vec![
+            Color32::from_rgb(236, 238, 242),
+            Color32::from_rgb(28, 31, 40),
+        ],
     ]
 }
 

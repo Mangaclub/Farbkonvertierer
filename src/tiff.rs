@@ -260,7 +260,7 @@ impl CmykTiffWriter {
                 w.write_all(&count.to_le_bytes())?;
                 w.write_all(value)?;
             }
-            w.write_all(&0u64.to_le_bytes())?; // nächste IFD
+            w.write_all(&0u64.to_le_bytes())?; // nÃ¤chste IFD
         } else {
             w.write_all(&42u16.to_le_bytes())?;
             w.write_all(&8u32.to_le_bytes())?;
@@ -271,7 +271,7 @@ impl CmykTiffWriter {
                 w.write_all(&(*count as u32).to_le_bytes())?;
                 w.write_all(&value[..4])?;
             }
-            w.write_all(&0u32.to_le_bytes())?; // nächste IFD
+            w.write_all(&0u32.to_le_bytes())?; // nÃ¤chste IFD
         }
         w.write_all(&layout.extra)?;
 
@@ -358,7 +358,7 @@ pub fn write_cmyk_tiff_u8(
         8,
         icc,
         description,
-        "Farbkonvertierer 0.3.0 (Rust)",
+        "Farbkonvertierer 0.4.0 (Rust)",
         dpi,
     )?;
     writer.write_u8(pixels)?;
@@ -384,14 +384,14 @@ pub fn write_cmyk_tiff_u16(
         16,
         icc,
         description,
-        "Farbkonvertierer 0.3.0 (Rust)",
+        "Farbkonvertierer 0.4.0 (Rust)",
         dpi,
     )?;
     writer.write_u16(pixels)?;
     writer.finish()
 }
 
-/// Small parser for tests and validation (returns tag → (type, count, value/offset)).
+/// Small parser for tests and validation (returns tag â†’ (type, count, value/offset)).
 #[cfg(test)]
 pub(crate) fn read_ifd_entries(bytes: &[u8]) -> Vec<(u16, u16, u32, [u8; 4])> {
     assert_eq!(&bytes[0..2], b"II");
