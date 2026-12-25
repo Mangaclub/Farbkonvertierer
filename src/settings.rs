@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use crate::color::{Oklab, Oklch, band_weight, smoothstep};
+use crate::color::{Oklab, Oklch, band_weight, hue_distance, smoothstep};
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -329,6 +329,128 @@ impl HueSettings {
 }
 
 // ---------------------------------------------------------------------------
+// Spot color calibration (picked colors + optional lighter/darker neighbors)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotAdjust {
+    pub enabled: bool,
+    pub name: String,
+    pub swatch: [u8; 3],
+    /// Matching anchor in OKLCh (source color before adjustments).
+    pub anchor_l: f32,
+    pub anchor_c: f32,
+    pub anchor_h: f32,
+    /// Hue shift in degrees (-45..+45).
+    pub hue: f32,
+    /// Saturation/chroma factor (-1..+1).
+    pub chroma: f32,
+    /// Lightness shift in OKLab L (-0.25..+0.25).
+    pub lightness: f32,
+    /// Whether the lighter/darker gradient and neighboring colors are included.
+    pub include_neighbors: bool,
+    /// Half-open tolerance around the anchor when `include_neighbors` is on.
+    pub range_l: f32,
+    pub range_c: f32,
+    pub range_h: f32,
+    /// Fraction of the range used as soft edge (0..0.95).
+    pub feather: f32,
+}
+
+impl Default for SpotAdjust {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            name: "Spot".to_string(),
+            swatch: [128, 128, 128],
+            anchor_l: 0.6,
+            anchor_c: 0.12,
+            anchor_h: 240.0,
+            hue: 0.0,
+            chroma: 0.0,
+            lightness: 0.0,
+            include_neighbors: false,
+            range_l: 0.18,
+            range_c: 0.10,
+            range_h: 25.0,
+            feather: 0.5,
+        }
+    }
+}
+
+impl SpotAdjust {
+    pub fn is_neutral(&self) -> bool {
+        !self.enabled
+            || (self.hue.abs() < 1e-4 && self.chroma.abs() < 1e-4 && self.lightness.abs() < 1e-4)
+    }
+
+    pub fn anchor_oklch(&self) -> Oklch {
+        Oklch {
+            l: self.anchor_l,
+            c: self.anchor_c,
+            h: self.anchor_h,
+        }
+    }
+
+    /// Matching tolerances: tight around the picked color, or the optional
+    /// lighter/darker gradient and neighbor ranges.
+    pub fn matching_ranges(&self) -> (f32, f32, f32, f32) {
+        if self.include_neighbors {
+            (
+                self.range_l.max(0.001),
+                self.range_c.max(0.001),
+                self.range_h.max(0.1),
+                self.feather.clamp(0.0, 0.95),
+            )
+        } else {
+            (0.025, 0.025, 4.0, 0.5)
+        }
+    }
+
+    /// Soft membership of a source color in this spot's correction zone.
+    pub fn weight(&self, source: Oklch) -> f32 {
+        if !self.enabled {
+            return 0.0;
+        }
+        let (rl, rc, rh, feather) = self.matching_ranges();
+        let dl = (source.l - self.anchor_l).abs() / rl;
+        let dc = (source.c - self.anchor_c).abs() / rc;
+        let dh = if self.anchor_c.max(source.c) < 0.02 {
+            0.0
+        } else {
+            hue_distance(source.h, self.anchor_h) / rh
+        };
+        let d = dl.max(dc).max(dh);
+        if d >= 1.0 {
+            return 0.0;
+        }
+        let core = 1.0 - feather;
+        if d <= core {
+            1.0
+        } else {
+            1.0 - smoothstep(core, 1.0, d)
+        }
+    }
+
+    /// Applies this spot correction to a color and returns the adjusted OKLCh.
+    pub fn adjusted_lch(&self, source: Oklch) -> Oklch {
+        if self.is_neutral() {
+            return source;
+        }
+        let w = self.weight(source);
+        if w <= 1e-5 {
+            return source;
+        }
+        Oklch {
+            l: (source.l + w * self.lightness).clamp(0.0, 1.0),
+            c: (source.c * (1.0 + w * self.chroma)).max(0.0),
+            h: (source.h + w * self.hue).rem_euclid(360.0),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Ink controls
 // ---------------------------------------------------------------------------
 
@@ -427,6 +549,7 @@ pub struct Settings {
     pub gamut: GamutMapping,
     pub output_profile: String,
     pub hue: HueSettings,
+    pub spots: Vec<SpotAdjust>,
     pub ink: InkSettings,
     pub gcr: GcrSettings,
 }
@@ -439,6 +562,7 @@ impl Default for Settings {
             gamut: GamutMapping::OklchLocalMinde,
             output_profile: "pso-coated-v3".to_string(),
             hue: HueSettings::default(),
+            spots: Vec::new(),
             ink: InkSettings::default(),
             gcr: GcrSettings::default(),
         }
@@ -456,6 +580,24 @@ impl Settings {
             b.hue = b.hue.clamp(-45.0, 45.0);
             b.chroma = b.chroma.clamp(-1.0, 1.0);
             b.lightness = b.lightness.clamp(-0.25, 0.25);
+        }
+        if self.spots.len() > 32 {
+            self.spots.truncate(32);
+        }
+        for s in &mut self.spots {
+            s.anchor_l = s.anchor_l.clamp(0.0, 1.0);
+            s.anchor_c = s.anchor_c.clamp(0.0, 0.45);
+            s.anchor_h = s.anchor_h.rem_euclid(360.0);
+            s.hue = s.hue.clamp(-45.0, 45.0);
+            s.chroma = s.chroma.clamp(-1.0, 1.0);
+            s.lightness = s.lightness.clamp(-0.25, 0.25);
+            s.range_l = s.range_l.clamp(0.01, 0.5);
+            s.range_c = s.range_c.clamp(0.01, 0.35);
+            s.range_h = s.range_h.clamp(1.0, 180.0);
+            s.feather = s.feather.clamp(0.0, 0.95);
+            if s.name.trim().is_empty() {
+                s.name = "Spot".to_string();
+            }
         }
         self.ink.tac_limit = self.ink.tac_limit.clamp(150.0, 350.0);
         for s in &mut self.ink.shifts {
@@ -500,11 +642,50 @@ impl Settings {
         }
     }
 
+    /// Applies hue bands, global controls and spot calibrations in OKLCh.
+    /// Spot weights always match against the unmodified source color.
+    pub fn apply_color(&self, source: Oklab) -> Oklab {
+        let adjusted = self.hue.apply(source);
+        if !self.spots.iter().any(|s| !s.is_neutral()) {
+            return adjusted;
+        }
+        let src = source.to_oklch();
+        let mut lch = adjusted.to_oklch();
+        for spot in &self.spots {
+            if spot.is_neutral() {
+                continue;
+            }
+            let w = spot.weight(src);
+            if w > 1e-5 {
+                lch.l += w * spot.lightness;
+                lch.c *= 1.0 + w * spot.chroma;
+                lch.h += w * spot.hue;
+            }
+        }
+        Oklch {
+            l: lch.l.clamp(0.0, 1.0),
+            c: lch.c.max(0.0),
+            h: lch.h.rem_euclid(360.0),
+        }
+        .to_oklab()
+    }
+
+    pub fn active_spots(&self) -> usize {
+        self.spots.iter().filter(|s| !s.is_neutral()).count()
+    }
+
     pub fn load_preset(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("Could not read preset '{}'", path.display()))?;
-        let mut settings: Settings = serde_json::from_str(&text)
+        let value: serde_json::Value = serde_json::from_str(&text)
             .with_context(|| format!("Preset '{}' is not valid JSON", path.display()))?;
+        // Accept both plain settings JSON and GUI template wrappers.
+        let settings_value = match value.get("settings") {
+            Some(inner) if inner.is_object() => inner.clone(),
+            _ => value,
+        };
+        let mut settings: Settings = serde_json::from_value(settings_value)
+            .with_context(|| format!("Preset '{}' is not valid settings JSON", path.display()))?;
         settings.normalize();
         Ok(settings)
     }
@@ -549,6 +730,28 @@ impl Settings {
             parts.push(format!(
                 "band={:.0}°/{:.0}°",
                 hue.band_width, hue.band_feather
+            ));
+        }
+        for spot in self.spots.iter().filter(|s| !s.is_neutral()) {
+            parts.push(format!(
+                "spot#{:02X}{:02X}{:02X}:h{:+} c{:+}% l{:+}%{}",
+                spot.swatch[0],
+                spot.swatch[1],
+                spot.swatch[2],
+                spot.hue.round(),
+                (spot.chroma * 100.0).round(),
+                (spot.lightness * 100.0).round(),
+                if spot.include_neighbors {
+                    format!(
+                        " nbr:L±{:.2} C±{:.2} h±{:.0}° soft{:.0}%",
+                        spot.range_l,
+                        spot.range_c,
+                        spot.range_h,
+                        spot.feather * 100.0
+                    )
+                } else {
+                    String::new()
+                }
             ));
         }
         if !self.ink.is_neutral() {
@@ -617,5 +820,97 @@ mod tests {
         s.normalize();
         assert_eq!(s.effective_intent(), Intent::RelativeColorimetric);
         assert_eq!(s.effective_gamut(), GamutMapping::OklchLocalMinde);
+    }
+
+    #[test]
+    fn spot_calibration_matches_anchor_and_optional_gradient() {
+        let anchor = Oklch {
+            l: 0.6,
+            c: 0.15,
+            h: 264.0,
+        };
+        let spot = SpotAdjust {
+            anchor_l: anchor.l,
+            anchor_c: anchor.c,
+            anchor_h: anchor.h,
+            hue: 20.0,
+            chroma: 0.2,
+            lightness: -0.05,
+            include_neighbors: true,
+            range_l: 0.2,
+            range_c: 0.05,
+            range_h: 20.0,
+            feather: 0.5,
+            ..Default::default()
+        };
+        assert!((spot.weight(anchor) - 1.0).abs() < 1e-5);
+        let lighter = Oklch { l: 0.75, ..anchor };
+        let w_lighter = spot.weight(lighter);
+        assert!(w_lighter > 0.2 && w_lighter < 1.0, "weight={w_lighter}");
+        let adjusted = spot.adjusted_lch(lighter);
+        assert!((adjusted.h - 284.0).abs() < 20.0);
+        assert!(adjusted.h > lighter.h);
+        let far_hue = Oklch { h: 30.0, ..anchor };
+        assert_eq!(spot.weight(far_hue), 0.0);
+        assert_eq!(spot.adjusted_lch(far_hue), far_hue);
+
+        let mut tight = spot.clone();
+        tight.include_neighbors = false;
+        assert_eq!(tight.weight(lighter), 0.0);
+        let mut disabled = spot.clone();
+        disabled.enabled = false;
+        assert_eq!(disabled.weight(anchor), 0.0);
+        assert!(disabled.is_neutral());
+
+        let mut settings = Settings {
+            spots: vec![spot],
+            ..Default::default()
+        };
+        settings.normalize();
+        let blue = settings.apply_color(anchor.to_oklab()).to_oklch();
+        assert!((blue.h - 284.0).abs() < 0.2, "blue hue={}", blue.h);
+        assert!(blue.c > anchor.c);
+        assert!(blue.l < anchor.l);
+        let red = Oklch {
+            l: 0.6,
+            c: 0.15,
+            h: 30.0,
+        }
+        .to_oklab();
+        assert!((settings.apply_color(red).to_oklch().h - 30.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn spot_fields_are_normalized() {
+        let mut s = Settings {
+            spots: vec![SpotAdjust {
+                name: "  ".to_string(),
+                anchor_l: 2.0,
+                anchor_c: -1.0,
+                anchor_h: 725.0,
+                hue: 90.0,
+                chroma: 5.0,
+                lightness: -2.0,
+                range_l: 0.0,
+                range_c: 9.0,
+                range_h: 0.0,
+                feather: 2.0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        s.normalize();
+        let spot = &s.spots[0];
+        assert_eq!(spot.name, "Spot");
+        assert_eq!(spot.anchor_l, 1.0);
+        assert_eq!(spot.anchor_c, 0.0);
+        assert!((spot.anchor_h - 5.0).abs() < 1e-4);
+        assert_eq!(spot.hue, 45.0);
+        assert_eq!(spot.chroma, 1.0);
+        assert_eq!(spot.lightness, -0.25);
+        assert_eq!(spot.range_l, 0.01);
+        assert_eq!(spot.range_c, 0.35);
+        assert_eq!(spot.range_h, 1.0);
+        assert_eq!(spot.feather, 0.95);
     }
 }

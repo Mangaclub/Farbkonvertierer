@@ -304,6 +304,48 @@ Ausgaben am synthetischen Bild ab; die klassischen TIFF-Tests in `tiff.rs`
 bestätigen das bisherige IFD-Layout. Zusätzlich wurde der Großbild-Export am
 597-MP-Bild sowie ein 6-MP-Multi-Band-PNG-/Platten-Export mit Pillow validiert.
 
+### 2.9 Fixierte Messpunkte, Spot-Kalibrierung und Templates
+
+* **Fixierte Messpunkte:** Ein Rechtsklick auf die Canvas tastet den exakten
+  Quellpixel ab (`Image::pixel_f32`), durchläuft die vollständige
+  `Converter::report`-Pipeline und speichert das Ergebnis als nummerierten Pin
+  (bis 12). Pins werden bei jeder Änderung des Converters neu berechnet
+  (Slider, Template laden, Profilwechsel), sodass CMYK-, OKLCh-, CIELAB- und
+  ΔE-Werte stets zu den aktuellen Einstellungen passen; der Inspektor zeigt
+  zusätzlich den Softproof-ΔE zwischen Pin und Mauszeigerpixel.
+* **Pipette und Spot-Kalibrierung:** Die Pipette übernimmt den
+  OKLCh-Anker `(L, C, h)` aus `TransformSet::source_to_oklab`. Ein
+  `SpotAdjust` matcht Farben gegen diesen Anker in OKLCh – entweder eng im
+  Einzelfarbmodus (L ±0,025, C ±0,025, h ±4°) oder optional als
+  Hell-/Dunkel-Verlauf mit Nachbarzone (frei wählbare L/C/h-Halbbieten und
+  weicher Auslauf per `smoothstep`). Das Gewicht wird auf der unveränderten
+  Quellfarbe berechnet, die Korrektur (`ΔL`, multiplikative Chroma, `Δh`) nach
+  den bestehenden Hue-Bändern angewendet; überlappende Spots addieren sich. Die
+  Verlaufvorschau rendert 40 Schattierungen von `L-ΔL` bis `L+ΔL` zweimal
+  (Original und Spot-Korrektur); ein Klick auf eine Schattierung setzt den
+  Anker dorthin. Alle Änderungen laufen über `Settings::apply_color`, sodass
+  65³-Vorschau-LUT, 33³-Ziel-LUT, Detail-Overlays, Inspektor und exakte
+  Streaming-Exporte dieselbe Farbmathematik nutzen. Bei nahezu neutralen
+  Farben (`C < 0,02`) wird der Farbton nicht bewertet, um zufällige
+  Hue-Zuordnungen zu vermeiden.
+* **Templates:** Ein Template ist ein JSON-Wrapper um `Settings` plus
+  Eingabeprofil-Auswahl (`Auto`, Schlüssel eines eingebauten RGB-Raums oder
+  Pfad eines eigenen ICC-Profils). Die Dateien liegen im Plattform-Konfigordner
+  (`%APPDATA%\Farbkonvertierer\templates`,
+  `~/Library/Application Support/Farbkonvertierer/templates` bzw.
+  `~/.config/farbkonvertierer/templates`; überschreibbar über
+  `FARBKONVERTIERER_TEMPLATES_DIR`). Namen werden vor der Verwendung als
+  Dateiname bereinigt, das Laden normalisiert alle Felder, und
+  `Settings::load_preset` akzeptiert den Wrapper ebenfalls, sodass die CLI
+  (`--preset`) GUI-Templates direkt laden kann.
+
+**Tests:** `spot_calibration_matches_anchor_and_optional_gradient`,
+`spot_fields_are_normalized` und `spot_calibration_changes_picked_color_only`
+prüfen Anker-Matching, Nachbarverlauf, Klemmung und den Converter-Pfad;
+`template_roundtrip_preserves_settings_and_input`,
+`plain_preset_json_can_be_loaded_as_template` und
+`template_names_are_sanitized` decken Persistenz und Preset-Kompatibilität ab.
+
 ## 3. Grenzen und Ausblick
 
 * Die Profile sind standardisierte Referenzdruckbedingungen, nicht die individuelle

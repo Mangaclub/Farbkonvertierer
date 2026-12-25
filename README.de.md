@@ -32,16 +32,19 @@
 - **Aktuelles Gamut-Mapping:** OKLCh **Local-MINDE** nach CSS Color 4 (ΔEOK-JND 0,02, chromareduzierend, farbtontreu) – plus Profil-Intent, perzeptuell und Hard-Clipping im Vergleich.
 - **Farbmetrische GCR-Optimierung:** K wird über GCR-Kurve vorgegeben, CMY werden per Gauß-Newton gegen die A2B-Tabellen des Ausgabeprofils gelöst.
 - **Selektive Farb-Sliders in OKLCh:** Rot, Orange, Gelb, Grün, Cyan, **Blau**, Violett – je Band Farbton, Sättigung, Helligkeit; weiche Bandgrenzen (Breite + Feather) und globale Regler.
+- **Spot-Farbkalibrierung & Pipette:** Eine beliebige Farbe aus dem Bild picken und dann Farbton, Sättigung und Helligkeit in OKLCh anpassen. Optional lassen sich der hellere/dunklere Verlauf und benachbarte Farben über L/C/h-Toleranzen, weichen Auslauf und einen interaktiven Dunkel→Hell-Verlauf (Original vs. Korrektur) einbeziehen; mehrere Spots möglich, wirksam in Vorschau-LUT und exakten Exporten.
+- **Fixierte Messpunkte:** Rechtsklick ins Bild heftet eine feste Farbprobe in den Farbraum-Inspektor (nummerierter Marker im Bild, bis zu 12 Fixpunkte). Jeder Fixpunkt zeigt Quell-RGB16/sRGB, CMYK, TAC, OKLCh Ziel/Druck, CIELAB D50, ΔE und ΔE gegenüber dem aktuellen Mauszeiger – live aktualisiert beim Reglerziehen.
+- **Templates:** Benannte Einstellungs-Templates (Ein-/Ausgabeprofile, Engine/Intent/Gamut, Hue-Bänder, GCR, Tinte und Spot-Kalibrierungen) im Benutzer-Konfigordner speichern, laden und löschen; Templates sind JSON und lassen sich auch per CLI (`--preset`) laden.
 - **Tintensteuerung:** TAC-Limit (150–350 %), C/M/Y/K-Shifts, Live-TAC-Balken und harte TAC-Begrenzung.
 - **Farbtreue-Messung in Echtzeit:** ΔE2000, ΔEOK, P95, Gamut-Komprimierung, TAC – über die gesamte Vorschau.
-- **Farbraum-Inspektor:** Quell-RGB (16 Bit), CMYK, OKLab/OKLCh (Ziel und Druck), CIELAB D50, ΔE – exakt pro Pixel unter dem Mauszeiger.
+- **Farbraum-Inspektor:** Quell-RGB (16 Bit), CMYK, OKLab/OKLCh (Ziel und Druck), CIELAB D50, ΔE – exakt pro Pixel unter dem Mauszeiger, plus fixierte Messpunkte.
 - **Ansichten:** Softproof, Split (Original | Drucksimulation), Original, C/M/Y/K-Farbauszüge, Gamut-Warnung, TAC-Heatmap.
 - **Zoom & Pan für große Bilder:** Mausrad zoomt um den Cursor, Ziehen schwenkt, `Fit` / `1:1` / `+` / `−`, Tastenkürzel und Doppelklick zum Einpassen; ein hochauflösender Detail-Renderer tastet den sichtbaren Quellbereich in Bildschirmauflösung neu ab und nutzt die gecachten Vorschau-LUTs.
 - **Große Bilder:** Dekodierte Quellen werden kompakt gespeichert (RGB8 mit 3 Bytes/Pixel, RGB16 mit 6 Bytes/Pixel) und nicht mehr durch das 512-MiB-Standardlimit des Decoders blockiert; Vorschauen werden mit einem parallelen Flächenfilter verkleinert, Zoom-Details nur für den sichtbaren Bereich gerendert. Exporte laufen in 2-MP-Bändern, sodass ein 597-MP-TIFF (24.120 × 24.735 px) mit ~2 GB Spitzen-RAM statt mit Dutzenden GB konvertiert wird.
 - **Export:** 16-Bit- und 8-Bit-CMYK-TIFF (unkomprimiert, mit eingebettetem ICC-Profil; oberhalb 4 GiB automatisch BigTIFF), Softproof-PNG und vier Graustufen-Farbauszüge – alle inkrementell mit konstantem Zusatzspeicher geschrieben.
 - **Schnelle Vorschau:** 65³-CMYK-LUT (16-Bit-Stützstellen, 2,1 MiB) mit tetraedrischer Interpolation; Exporte rechnen exakt pro Pixel. Vorschau in 1100 px Kantenlänge (~120 ms pro Aktualisierung).
 - **Headless-CLI** für Konvertierung, Analyse, Benchmark und Presets.
-- **Getestet:** 38 Unit-Tests (Farbmathematik, CIEDE2000-Referenzpaare, Tetraeder-Interpolation, BPC/Gamut-Mapping, GCR-Löser, TAC, klassische TIFF-/BigTIFF-Tags, RGB8-Speicherung/Resampling, Export-Reihenfolge, CLI-Namen, Zoom-Klemmung) plus ein End-to-End-CLI-Test.
+- **Getestet:** 44 Unit-Tests (Farbmathematik, CIEDE2000-Referenzpaare, Tetraeder-Interpolation, BPC/Gamut-Mapping, GCR-Löser, TAC, Spot-Gewichte/Nachbarverlauf, Template-Roundtrip, klassische TIFF-/BigTIFF-Tags, RGB8-Speicherung/Resampling, Export-Reihenfolge, CLI-Namen, Zoom-Klemmung) plus ein End-to-End-CLI-Test.
 
 ## Installation
 
@@ -124,9 +127,9 @@ Das Release-Binary liegt nach `cargo build --release` unter `target\release\farb
 
 Die Oberfläche ist in drei Bereiche geteilt:
 
-- **Links – Steuerung:** Profile, Engine/Intent/Gamut, selektive Farbkorrektur, Schwarzaufbau (GCR), TAC und Tinten-Shifts. Alle Regler sind als Gradient-Slider mit Zahlenfeld, Reset-Pfeil und Doppelklick-Reset umgesetzt; die Farbverläufe zeigen direkt, wohin der Regler die Farbe bewegt.
-- **Mitte – Vorschau:** Umschaltbare Ansichten (Softproof, Split, Original, C, M, Y, K, Gamut, TAC). Der Split-Regler lässt sich ziehen; Mausbewegung über dem Bild zeigt ein Fadenkreuz.
-- **Rechts – Messung:** Kennzahlen der Vorschau (ΔE2000 Ø/P95/Max, ΔEOK Ø, Gamut-Anteil, TAC max/Ø), Farbraum-Inspektor mit Quell-/Softproof-Swatch, CMYK-Balken und Methode.
+- **Links – Steuerung:** Templates, Profile, Engine/Intent/Gamut, selektive Farbkorrektur, Spot-Farbkalibrierung, Schwarzaufbau (GCR), TAC und Tinten-Shifts. Alle Regler sind als Gradient-Slider mit Zahlenfeld, Reset-Pfeil und Doppelklick-Reset umgesetzt; die Farbverläufe zeigen direkt, wohin der Regler die Farbe bewegt.
+- **Mitte – Vorschau:** Umschaltbare Ansichten (Softproof, Split, Original, C, M, Y, K, Gamut, TAC) mit Zoom-Leiste und `Pick color`-Pipette über der Canvas. Der Split-Regler lässt sich ziehen; Mausbewegung über dem Bild zeigt ein Fadenkreuz; Rechtsklick fixiert einen Messpunkt.
+- **Rechts – Messung:** Kennzahlen der Vorschau (ΔE2000 Ø/P95/Max, ΔEOK Ø, Gamut-Anteil, TAC max/Ø), Farbraum-Inspektor mit Quell-/Softproof-Swatch, CMYK-Balken, fixierte Messpunkte und Methode.
 
 **Bedienung:**
 
@@ -140,6 +143,10 @@ Die Oberfläche ist in drei Bereiche geteilt:
 | **Mausrad über der Vorschau** | Zoomt um den Cursor (1,25×-Schritte, bis 64× relativ zur Fit-Ansicht). |
 | **Ziehen auf der Vorschau** | Schwenkt das gezoomte Bild; der gegriffene Bildpunkt bleibt unter dem Cursor. |
 | **Zoom-Leiste** | `−` / `+`, Anzeige in Prozent, `Fit` (0), `1:1` (1, ein Bildpixel pro Bildschirmpixel); Doppelklick auf die Vorschau passt ein. |
+| **Rechtsklick auf die Vorschau** | Fixiert die Farbe an diesem Pixel im Farbraum-Inspektor (nummerierter Marker, bis 12 Fixpunkte; `×` entfernt einen, `Clear all` alle). |
+| **Pick color** / Esc | Pipettenmodus: Klick auf ein Pixel pickt eine Spot-Farbe; `Re-pick anchor` ersetzt den Anker des gewählten Spots unter Beibehaltung der Anpassungen; Esc bricht ab. |
+| **Spot-Kalibrierung** | Farbton-/Sättigungs-/Helligkeitsregler für die gepickte Farbe; **Include lighter/darker gradient & neighbors** aktiviert L/C/h-Toleranzen und weichen Auslauf, der Dunkel→Hell-Verlauf ist klickbar (Anker verschieben). |
+| **Templates** | Namen eingeben und `Save` drücken; Dropdown-Auswahl mit `Load`/`Delete` (zweistufige Bestätigung). Ablage als JSON im Benutzer-Konfigordner. |
 
 ### Zoom & Pan für große Bilder
 
@@ -276,6 +283,7 @@ src/
   profiles.rs    ECI-Profile (gebündelt), ICC-Laden/Validieren, Profil-Erkennung
   settings.rs    Settings, Engines/Intents/Gamut, Hue-, Ink-, GCR-Regler, Presets
   convert.rs     TransformSet, Pipeline, OKLCh Local-MINDE, BPC, Gauß-Newton-GCR, klassische Verfahren
+  templates.rs   Benannte GUI-Templates (Settings + Eingabeprofil), JSON-Persistenz
   lut.rs         CmykLut (16-Bit, integer 8-Bit-Pfad) + FloatLut3, tetraedrische Interpolation
   preview.rs     Vorschau-Renderer: LUTs, Batch-Softproof, Streaming-Kennzahlen
   metrics.rs     Stats + Histogramm-Perzentile
@@ -306,10 +314,11 @@ cargo clippy --all-targets
 cargo fmt --check
 ```
 
-- 38 Unit-Tests + 1 CLI-Integrationstest (`tests/cli_smoke.rs`), u. a. OKLab-Referenzwerte, CIEDE2000 nach Sharma et al., Tetraeder-Interpolation (exakt für lineare Funktionen), Eckknoten exakt, Local-MINDE-Restfehler ≤ JND, Blau-Slider vs. Rot, TAC-Grenze, GCR-Farbtreue, klassische TIFF- und BigTIFF-Tags/ICC-Einbettung, RGB8-Speicherung/Resampling, Export-Reihenfolge, Region-Resampling, Zoom-Klemmung.
+- 44 Unit-Tests + 1 CLI-Integrationstest (`tests/cli_smoke.rs`), u. a. OKLab-Referenzwerte, CIEDE2000 nach Sharma et al., Tetraeder-Interpolation (exakt für lineare Funktionen), Eckknoten exakt, Local-MINDE-Restfehler ≤ JND, Blau-Slider vs. Rot, Spot-Gewichte/Nachbarverlauf, Template-Roundtrip und Preset-Kompatibilität, TAC-Grenze, GCR-Farbtreue, klassische TIFF- und BigTIFF-Tags/ICC-Einbettung, RGB8-Speicherung/Resampling, Export-Reihenfolge, Region-Resampling, Zoom-Klemmung.
 - TIFF-Validierung mit Pillow/ImageCms: Modus `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, eingebettetes ICC-Profil (PSO Coated/Uncoated/eciCMYK), laden mit `ImageCms.ImageCmsProfile`.
 - CLI- und GUI-Export mit dem Beispielbild getestet (16-Bit-CMYK-TIFF, Softproof-PNG, vier Platten; GUI-Export im Hintergrund-Thread).
 - Großbild-Regressionstest: Ein von Corel exportiertes 24.120 × 24.735-px-RGB8-TIFF (1,79 GB, 596.608.200 Pixel) lässt sich öffnen, analysieren und exportieren; 8-Bit-CMYK-TIFF (2,39 GB) und 16-Bit-BigTIFF (4,78 GB) liefen in ~70 s mit ~2,1 GB Spitzen-Arbeitsspeicher, Vorschau-/Detail-Resampling in 87 ms / 1,8 ms.
+- GUI-Funktionstest: Rechtsklick-Fixpunkt mit Marker und Inspektorwerten, Pipetten-Farbwahl, Spot-Farbtonkorrektur (+23° auf ein gepicktes Dunkelblau) mit Hell-/Dunkel-Nachbarverlauf sowie Template-Speichern/-Laden über die Oberfläche und JSON-Dateien.
 
 ## Mitwirken
 

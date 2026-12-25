@@ -299,6 +299,44 @@ synthetic image; `tiff.rs` classic-TIFF tests confirm the existing IFD layout.
 Large-image export was additionally exercised with the 597 MP file and a 6 MP
 multi-band PNG/plates export validated with Pillow.
 
+### 2.9 Pinned measurements, spot calibration and templates
+
+* **Pinned measurement points:** right-clicking the canvas samples the exact
+  source pixel (`Image::pixel_f32`), runs the full `Converter::report` pipeline
+  and stores the result as a numbered pin (up to 12). Pins are re-evaluated
+  whenever the converter changes (slider drag, template load, profile change),
+  so their CMYK, OKLCh, CIELAB and ΔE values follow the current settings; the
+  inspector also shows the soft-proof ΔE between a pin and the hovered pixel.
+* **Eyedropper and spot calibration:** the picker captures the source color's
+  OKLCh anchor `(L, C, h)` from `TransformSet::source_to_oklab`. A
+  `SpotAdjust` matches colors against this anchor in OKLCh with either tight
+  single-color tolerances (L ±0.025, C ±0.025, h ±4°) or an optional
+  lighter/darker gradient and neighbor zone (user-defined L/C/h half-ranges
+  and a soft feather using `smoothstep`). Weight is computed on the unmodified
+  source color, while the correction (`ΔL`, multiplicative chroma and `Δh`)
+  is applied after the existing hue bands; overlapping spots stack. The
+  gradient preview renders 40 shades from `L-ΔL` to `L+ΔL` twice (original and
+  spot-corrected) and moving the anchor onto a shade is a click away. All
+  changes go through `Settings::apply_color`, so the 65³ preview LUT, the 33³
+  target LUT, detail overlays, the inspector and exact streaming exports share
+  the same color math. Spot weights are hue-neutral for near-gray colors
+  (`C < 0.02`) to avoid arbitrary hue matching.
+* **Templates:** a template is a JSON wrapper around `Settings` plus an input
+  selection (`Auto`, built-in RGB space key, or custom ICC path). Files live in
+  the platform config folder (`%APPDATA%\Farbkonvertierer\templates`,
+  `~/Library/Application Support/Farbkonvertierer/templates` or
+  `~/.config/farbkonvertierer/templates`; overridable with
+  `FARBKONVERTIERER_TEMPLATES_DIR`). Names are sanitized before becoming file
+  names, loading normalizes all fields, and `Settings::load_preset` also
+  accepts the wrapper so CLI `--preset` can consume GUI templates directly.
+
+**Tests:** `spot_calibration_matches_anchor_and_optional_gradient`,
+`spot_fields_are_normalized` and `spot_calibration_changes_picked_color_only`
+cover anchor matching, neighbor gradients, clamping and the converter path;
+`template_roundtrip_preserves_settings_and_input`,
+`plain_preset_json_can_be_loaded_as_template` and
+`template_names_are_sanitized` cover persistence and preset compatibility.
+
 ## 3. Limitations and outlook
 
 * The profiles are standardized reference printing conditions, not the user's

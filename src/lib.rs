@@ -23,4 +23,5 @@ pub mod metrics;
 pub mod preview;
 pub mod profiles;
 pub mod settings;
+pub mod templates;
 pub mod tiff;

@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use moxcms::ColorProfile;
 
-use crate::color::{BuiltinRgbSpace, Oklch, oklab_to_lab, oklab_to_srgb8};
+use crate::color::{BuiltinRgbSpace, Oklch, delta_e_2000, oklab_to_lab, oklab_to_srgb8};
 use crate::convert::{Converter, PixelReport, TransformSet};
 use crate::export::{
     ExportInfo, export_cmyk_tiff, export_plates, export_softproof_png, inspect_pixel,
@@ -28,7 +28,13 @@ use crate::profiles::{
     BUNDLED_OUTPUT_PROFILES, InputProfileSpec, bundled_output, load_input_from_icc,
     load_output_from_path,
 };
-use crate::settings::{BLUE_BAND, Engine, GamutMapping, HUE_BANDS, HueBandDef, Intent, Settings};
+use crate::settings::{
+    BLUE_BAND, Engine, GamutMapping, HUE_BANDS, HueBandDef, Intent, Settings, SpotAdjust,
+};
+use crate::templates::{
+    Template, TemplateEntry, TemplateInput, delete_template, list_templates, load_template,
+    save_template, templates_dir,
+};
 
 // ---------------------------------------------------------------------------
 // Farbpalette
@@ -144,6 +150,7 @@ enum InputChoice {
 struct CustomInput {
     bytes: Vec<u8>,
     label: String,
+    path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -204,6 +211,16 @@ pub struct App {
     view: ViewMode,
     split: f32,
     selected_band: usize,
+    selected_spot: Option<usize>,
+    picker_active: bool,
+    picker_replace_active: bool,
+    pinned: Vec<InspectorData>,
+
+    templates_dir: PathBuf,
+    templates: Vec<TemplateEntry>,
+    selected_template: Option<String>,
+    template_name: String,
+    template_confirm_delete: bool,
 
     /// Zoom relative to the fit view (1.0 = fitted).
     zoom: f32,
@@ -258,6 +275,15 @@ impl App {
             view: ViewMode::Softproof,
             split: 0.5,
             selected_band: BLUE_BAND,
+            selected_spot: None,
+            picker_active: false,
+            picker_replace_active: false,
+            pinned: Vec::new(),
+            templates_dir: templates_dir(),
+            templates: Vec::new(),
+            selected_template: None,
+            template_name: String::new(),
+            template_confirm_delete: false,
             zoom: 1.0,
             view_center: [0.5, 0.5],
             display_pct: 100.0,
@@ -290,6 +316,7 @@ impl App {
                 app.error = Some(format!("Could not load sample image: {e:#}"));
             }
         }
+        app.templates = list_templates(&app.templates_dir);
         app
     }
 
@@ -312,6 +339,15 @@ impl App {
         self.aux_tex = None;
         self.inspector = None;
         self.inspector_px = None;
+        self.pinned.clear();
+        self.picker_active = false;
+        self.picker_replace_active = false;
+        if self
+            .selected_spot
+            .is_some_and(|i| i >= self.settings.spots.len())
+        {
+            self.selected_spot = None;
+        }
         self.last_image_rect = None;
         self.last_canvas_rect = None;
         self.zoom = 1.0;
@@ -367,6 +403,7 @@ impl App {
                 self.custom_input = Some(CustomInput {
                     bytes: spec.icc_bytes().map(|b| (*b).clone()).unwrap_or_default(),
                     label: spec.label.clone(),
+                    path: Some(path),
                 });
                 self.input_choice = InputChoice::Custom;
                 self.mark_profiles_dirty();
@@ -538,6 +575,7 @@ impl App {
         self.last_build = Instant::now();
         self.refresh_aux_texture(ctx);
         self.recompute_inspector();
+        self.refresh_pinned();
         if let Some(r) = &self.render {
             self.status = Some(format!(
                 "Preview updated · {:.0} ms · {}-LUT · {} × {} px",
@@ -777,14 +815,7 @@ impl App {
         self.last_detail_build = Instant::now();
     }
 
-    fn recompute_inspector(&mut self) {
-        let Some(conv) = self.converter.as_ref() else {
-            return;
-        };
-        let Some(img) = self.image.as_ref() else {
-            return;
-        };
-        let (px, py) = self.hover_px.unwrap_or((img.width / 2, img.height / 2));
+    fn sample_pixel(conv: &Converter, img: &SourceImage, px: u32, py: u32) -> InspectorData {
         let px = px.min(img.width.saturating_sub(1));
         let py = py.min(img.height.saturating_sub(1));
         let source16 = img.pixel16(px, py);
@@ -800,7 +831,7 @@ impl App {
             (source_srgb[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
             (source_srgb[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
         ];
-        self.inspector = Some(InspectorData {
+        InspectorData {
             px,
             py,
             report,
@@ -809,9 +840,122 @@ impl App {
             proof_srgb8: oklab_to_srgb8(report.proof_oklab),
             adjusted_oklch: report.core.target_oklab.to_oklch(),
             proof_oklch: report.proof_oklab.to_oklch(),
-        });
-        self.inspector_px = Some((px, py));
+        }
+    }
+
+    fn recompute_inspector(&mut self) {
+        let Some(conv) = self.converter.as_ref() else {
+            return;
+        };
+        let Some(img) = self.image.as_ref() else {
+            return;
+        };
+        let (px, py) = self.hover_px.unwrap_or((img.width / 2, img.height / 2));
+        let sample = Self::sample_pixel(conv, img, px, py);
+        self.inspector_px = Some((sample.px, sample.py));
+        self.inspector = Some(sample);
         self.pending_inspector = false;
+    }
+
+    fn refresh_pinned(&mut self) {
+        let (Some(conv), Some(img)) = (self.converter.as_ref(), self.image.as_ref()) else {
+            return;
+        };
+        for pin in &mut self.pinned {
+            *pin = Self::sample_pixel(conv, img, pin.px, pin.py);
+        }
+    }
+
+    fn add_pinned_point(&mut self, px: u32, py: u32) {
+        let (Some(conv), Some(img)) = (self.converter.as_ref(), self.image.as_ref()) else {
+            self.error = Some("Wait for the preview before pinning a measurement point.".into());
+            return;
+        };
+        if self.pinned.iter().any(|p| p.px == px && p.py == py) {
+            self.status = Some(format!(
+                "Measurement point at {px}, {py} is already pinned."
+            ));
+            return;
+        }
+        if self.pinned.len() >= 12 {
+            self.error =
+                Some("At most 12 pinned measurement points are shown; remove one first.".into());
+            return;
+        }
+        let sample = Self::sample_pixel(conv, img, px, py);
+        let hex = format!(
+            "#{:02X}{:02X}{:02X}",
+            sample.source_srgb8[0], sample.source_srgb8[1], sample.source_srgb8[2]
+        );
+        self.pinned.push(sample);
+        self.status = Some(format!(
+            "Pinned measurement point {} at {}, {} · {}",
+            self.pinned.len(),
+            px,
+            py,
+            hex
+        ));
+        self.error = None;
+    }
+
+    fn pick_spot_color(&mut self, px: u32, py: u32) {
+        let (Some(conv), Some(img)) = (self.converter.as_ref(), self.image.as_ref()) else {
+            return;
+        };
+        let px = px.min(img.width.saturating_sub(1));
+        let py = py.min(img.height.saturating_sub(1));
+        let source_f32 = img.pixel_f32(px, py);
+        let base = conv.transforms.source_to_oklab(source_f32);
+        let lch = base.to_oklch();
+        let source_srgb = conv.transforms.source_to_srgb_display(source_f32);
+        let swatch = [
+            (source_srgb[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            (source_srgb[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            (source_srgb[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+        ];
+        let name = format!(
+            "#{:02X}{:02X}{:02X} · {},{}",
+            swatch[0], swatch[1], swatch[2], px, py
+        );
+        let replacing = self.picker_replace_active
+            && self
+                .selected_spot
+                .is_some_and(|i| i < self.settings.spots.len());
+        if replacing {
+            let idx = self.selected_spot.unwrap();
+            let spot = &mut self.settings.spots[idx];
+            spot.anchor_l = lch.l;
+            spot.anchor_c = lch.c;
+            spot.anchor_h = lch.h;
+            spot.swatch = swatch;
+            spot.name = name.clone();
+            self.status = Some(format!(
+                "Updated spot anchor to {} (L {:.3}, C {:.3}, h {:.1}°).",
+                name, lch.l, lch.c, lch.h
+            ));
+        } else {
+            if self.settings.spots.len() >= 32 {
+                self.error =
+                    Some("At most 32 spot calibrations are supported; delete one first.".into());
+                return;
+            }
+            self.settings.spots.push(SpotAdjust {
+                name: name.clone(),
+                swatch,
+                anchor_l: lch.l,
+                anchor_c: lch.c,
+                anchor_h: lch.h,
+                ..Default::default()
+            });
+            self.selected_spot = Some(self.settings.spots.len() - 1);
+            self.status = Some(format!(
+                "Picked {} (L {:.3}, C {:.3}, h {:.1}°) for spot calibration.",
+                name, lch.l, lch.c, lch.h
+            ));
+        }
+        self.settings.normalize();
+        self.error = None;
+        self.mark_dirty();
     }
 
     fn start_export(&mut self, kind: ExportKind) {
@@ -953,6 +1097,10 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.command) {
             self.open_image_dialog();
         }
+        if self.picker_active && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.picker_active = false;
+            self.picker_replace_active = false;
+        }
 
         // Determine the hover pixel from the last drawn image rectangle.
         self.hover_px = self.hover_from_pointer(ctx);
@@ -1012,24 +1160,33 @@ impl eframe::App for App {
 // ---------------------------------------------------------------------------
 
 impl App {
-    fn hover_from_pointer(&self, ctx: &egui::Context) -> Option<(u32, u32)> {
-        let rect = self.last_image_rect?;
-        let canvas = self.last_canvas_rect?;
-        let img = self.image.as_ref()?;
-        let pointer = ctx.pointer_hover_pos()?;
-        if !rect.contains(pointer)
-            || !canvas.contains(pointer)
+    fn pixel_from_pos(
+        img: &SourceImage,
+        rect: Rect,
+        canvas: Rect,
+        pos: Pos2,
+    ) -> Option<(u32, u32)> {
+        if !rect.contains(pos)
+            || !canvas.contains(pos)
             || rect.width() <= 1.0
             || rect.height() <= 1.0
         {
             return None;
         }
-        let rx = ((pointer.x - rect.left()) / rect.width()).clamp(0.0, 0.99999);
-        let ry = ((pointer.y - rect.top()) / rect.height()).clamp(0.0, 0.99999);
+        let rx = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 0.99999);
+        let ry = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 0.99999);
         Some((
             (rx * img.width as f32) as u32,
             (ry * img.height as f32) as u32,
         ))
+    }
+
+    fn hover_from_pointer(&self, ctx: &egui::Context) -> Option<(u32, u32)> {
+        let rect = self.last_image_rect?;
+        let canvas = self.last_canvas_rect?;
+        let img = self.image.as_ref()?;
+        let pointer = ctx.pointer_hover_pos()?;
+        Self::pixel_from_pos(img, rect, canvas, pointer)
     }
 
     fn top_bar(&mut self, ctx: &egui::Context) {
@@ -1119,11 +1276,15 @@ impl App {
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                     )
                     .show(ui, |ui| {
+                        self.section_templates(ui);
+                        ui.add_space(14.0);
                         self.section_profiles(ui);
                         ui.add_space(14.0);
                         self.section_conversion(ui);
                         ui.add_space(14.0);
                         self.section_selective_color(ui);
+                        ui.add_space(14.0);
+                        self.section_spot_color(ui);
                         ui.add_space(14.0);
                         self.section_gcr(ui);
                         ui.add_space(14.0);
@@ -1146,6 +1307,274 @@ impl App {
                         ui.add_space(12.0);
                     });
             });
+    }
+
+    fn refresh_templates(&mut self) {
+        self.templates = list_templates(&self.templates_dir);
+        if let Some(selected) = &self.selected_template {
+            if !self.templates.iter().any(|entry| &entry.name == selected) {
+                self.selected_template = None;
+            }
+        }
+    }
+
+    fn apply_template(&mut self, template: Template) {
+        let mut settings = template.settings;
+        settings.normalize();
+
+        if bundled_output(&settings.output_profile).is_some() {
+            self.custom_output = None;
+            self.output_id = settings.output_profile.clone();
+        } else {
+            let path = PathBuf::from(&settings.output_profile);
+            match load_output_from_path(&path) {
+                Ok((profile, bytes, name)) => {
+                    self.custom_output = Some(CustomOutput {
+                        profile,
+                        bytes,
+                        name,
+                        path,
+                    });
+                    self.output_id = String::new();
+                }
+                Err(e) => {
+                    self.custom_output = None;
+                    self.output_id = "pso-coated-v3".to_string();
+                    settings.output_profile = self.output_id.clone();
+                    self.error = Some(format!(
+                        "Template output profile could not be loaded, using PSO Coated v3: {e:#}"
+                    ));
+                }
+            }
+        }
+
+        self.custom_input = None;
+        match template.input {
+            TemplateInput::Auto => {
+                self.input_choice = InputChoice::Auto;
+            }
+            TemplateInput::Builtin { space } => {
+                self.input_choice = BuiltinRgbSpace::from_key(&space)
+                    .map(InputChoice::Builtin)
+                    .unwrap_or(InputChoice::Auto);
+            }
+            TemplateInput::Custom { path, label } => {
+                let loaded = path.as_deref().map(PathBuf::from).and_then(|path| {
+                    let bytes = std::fs::read(&path).ok()?;
+                    let spec = load_input_from_icc(bytes.clone()).ok()?;
+                    Some((path, bytes, spec.label))
+                });
+                match loaded {
+                    Some((path, bytes, loaded_label)) => {
+                        self.custom_input = Some(CustomInput {
+                            bytes,
+                            label: loaded_label,
+                            path: Some(path),
+                        });
+                        self.input_choice = InputChoice::Custom;
+                    }
+                    None => {
+                        self.input_choice = InputChoice::Auto;
+                        if self.error.is_none() && !label.is_empty() {
+                            self.error = Some(format!(
+                                "Template input profile '{label}' is not available; using Auto."
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        self.settings = settings;
+        self.settings.normalize();
+        self.selected_spot = if self.settings.spots.is_empty() {
+            None
+        } else {
+            Some(0)
+        };
+        self.picker_active = false;
+        self.picker_replace_active = false;
+        self.template_confirm_delete = false;
+        self.mark_profiles_dirty();
+    }
+
+    fn section_templates(&mut self, ui: &mut Ui) {
+        section_title(ui, "TEMPLATES · SETTINGS");
+        let mut load_requested = false;
+        let mut save_requested = false;
+        let mut delete_requested = false;
+        card(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Save the full pipeline (profiles, sliders, GCR, ink and spot calibrations) as a named template and reuse it later.",
+                )
+                .size(10.8)
+                .color(DIM),
+            );
+            ui.add_space(5.0);
+            let selected_text = self
+                .selected_template
+                .clone()
+                .unwrap_or_else(|| "Select template…".to_string());
+            egui::ComboBox::from_id_salt("template_select")
+                .width(ui.available_width())
+                .selected_text(RichText::new(selected_text).color(TEXT))
+                .show_ui(ui, |ui| {
+                    if self.templates.is_empty() {
+                        ui.label(
+                            RichText::new("No templates saved yet.")
+                                .color(DIM)
+                                .size(11.0),
+                        );
+                    }
+                    for entry in &self.templates {
+                        let selected =
+                            self.selected_template.as_deref() == Some(entry.name.as_str());
+                        if ui.selectable_label(selected, &entry.name).clicked() {
+                            self.selected_template = Some(entry.name.clone());
+                            self.template_name = entry.name.clone();
+                            self.template_confirm_delete = false;
+                        }
+                    }
+                });
+            ui.add_space(5.0);
+            ui.label(RichText::new("Name for saving").size(10.8).color(MUTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.template_name)
+                    .hint_text("e.g. Print Blue Boost")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                let has_selected = self.selected_template.is_some();
+                if ui
+                    .add_enabled(has_selected, egui::Button::new("Load"))
+                    .on_hover_text("Load the selected template into the current session")
+                    .clicked()
+                {
+                    load_requested = true;
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("Save").strong()))
+                    .on_hover_text(
+                        "Save current settings under this name (overwrites the same name)",
+                    )
+                    .clicked()
+                {
+                    save_requested = true;
+                }
+                if ui
+                    .add_enabled(has_selected, egui::Button::new("Delete"))
+                    .clicked()
+                {
+                    self.template_confirm_delete = true;
+                }
+            });
+            if self.template_confirm_delete {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Delete '{}'?",
+                            self.selected_template.as_deref().unwrap_or("")
+                        ))
+                        .size(10.8)
+                        .color(WARN),
+                    );
+                    if ui.small_button("Confirm").clicked() {
+                        delete_requested = true;
+                    }
+                    if ui.small_button("Cancel").clicked() {
+                        self.template_confirm_delete = false;
+                    }
+                });
+            }
+        });
+
+        if save_requested {
+            let name = self.template_name.trim().to_string();
+            if name.is_empty() {
+                self.error = Some("Enter a template name first.".to_string());
+            } else {
+                let input = match &self.input_choice {
+                    InputChoice::Auto => TemplateInput::Auto,
+                    InputChoice::Builtin(space) => TemplateInput::Builtin {
+                        space: space.oklch_name().to_string(),
+                    },
+                    InputChoice::Custom => TemplateInput::Custom {
+                        path: self
+                            .custom_input
+                            .as_ref()
+                            .and_then(|c| c.path.as_ref())
+                            .map(|p| p.display().to_string()),
+                        label: self
+                            .custom_input
+                            .as_ref()
+                            .map(|c| c.label.clone())
+                            .unwrap_or_default(),
+                    },
+                };
+                let template = Template {
+                    name: name.clone(),
+                    settings: self.settings.clone(),
+                    input,
+                    ..Default::default()
+                };
+                match save_template(&self.templates_dir, &name, &template) {
+                    Ok(path) => {
+                        let stored = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&name)
+                            .to_string();
+                        self.refresh_templates();
+                        self.selected_template = Some(stored.clone());
+                        self.template_name = stored.clone();
+                        self.template_confirm_delete = false;
+                        self.error = None;
+                        self.status = Some(format!(
+                            "Saved template '{}' to {}.",
+                            stored,
+                            self.templates_dir.display()
+                        ));
+                    }
+                    Err(e) => self.error = Some(format!("Could not save template: {e:#}")),
+                }
+            }
+        }
+        if load_requested {
+            if let Some(name) = self.selected_template.clone() {
+                if let Some(entry) = self.templates.iter().find(|e| e.name == name).cloned() {
+                    match load_template(&entry.path) {
+                        Ok(template) => {
+                            self.error = None;
+                            self.apply_template(template);
+                            if self.error.is_none() {
+                                self.status = Some(format!("Loaded template '{}'.", name));
+                            }
+                        }
+                        Err(e) => self.error = Some(format!("Could not load template: {e:#}")),
+                    }
+                }
+            }
+        }
+        if delete_requested {
+            if let Some(name) = self.selected_template.clone() {
+                if let Some(entry) = self.templates.iter().find(|e| e.name == name).cloned() {
+                    match delete_template(&entry.path) {
+                        Ok(()) => {
+                            self.refresh_templates();
+                            self.selected_template = None;
+                            self.template_name.clear();
+                            self.template_confirm_delete = false;
+                            self.error = None;
+                            self.status = Some(format!("Deleted template '{}'.", name));
+                        }
+                        Err(e) => self.error = Some(format!("Could not delete template: {e:#}")),
+                    }
+                }
+            }
+        }
     }
 
     fn section_profiles(&mut self, ui: &mut Ui) {
@@ -1544,6 +1973,355 @@ impl App {
         });
         if changed {
             self.settings.normalize();
+            self.mark_dirty();
+        }
+    }
+
+    fn section_spot_color(&mut self, ui: &mut Ui) {
+        section_title(ui, "SPOT COLOR CALIBRATION · OKLCh");
+        let mut changed = false;
+        let mut pick_new = false;
+        let mut pick_replace = false;
+        let mut toggle_picker_off = false;
+        let mut selected_spot = self.selected_spot;
+        card(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Pick a color from the image and recalibrate it in hue, saturation and lightness. Optionally include its lighter/darker gradient and neighboring colors.",
+                )
+                .size(10.8)
+                .color(DIM),
+            );
+            ui.add_space(6.0);
+            let has_image = self.image.is_some();
+            ui.horizontal_wrapped(|ui| {
+                let picking_new = self.picker_active && !self.picker_replace_active;
+                let label = if picking_new {
+                    "Picking… click image (Esc)"
+                } else {
+                    "Pick color from image"
+                };
+                let text_color = if picking_new { Color32::BLACK } else { TEXT };
+                let button = egui::Button::new(RichText::new(label).color(text_color))
+                    .fill(if picking_new { ACCENT } else { CARD_2 });
+                if ui
+                    .add_enabled(has_image, button)
+                    .on_hover_text("Activate the eyedropper, then click a pixel in the image")
+                    .clicked()
+                {
+                    if picking_new {
+                        toggle_picker_off = true;
+                    } else {
+                        pick_new = true;
+                    }
+                }
+                if selected_spot.is_some() && has_image {
+                    if ui
+                        .add_enabled(has_image, egui::Button::new("Re-pick anchor"))
+                        .on_hover_text(
+                            "Pick a new anchor color for the selected spot, keeping its adjustments",
+                        )
+                        .clicked()
+                    {
+                        pick_replace = true;
+                    }
+                }
+            });
+            if self.picker_active {
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(if self.picker_replace_active {
+                        "Eyedropper active: click the image to replace the selected spot's anchor."
+                    } else {
+                        "Eyedropper active: click the image to add a spot color."
+                    })
+                    .size(10.4)
+                    .color(ACCENT_SOFT),
+                );
+            }
+            if !self.settings.spots.is_empty() {
+                ui.add_space(7.0);
+                ui.label(RichText::new("Spot colors").size(10.8).color(MUTED));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    for (i, spot) in self.settings.spots.iter().enumerate() {
+                        let selected = selected_spot == Some(i);
+                        let label = spot.name.clone();
+                        if spot_chip(ui, spot.swatch, &label, selected).clicked() {
+                            selected_spot = Some(i);
+                        }
+                    }
+                });
+            } else {
+                ui.add_space(5.0);
+                ui.label(RichText::new("No spot colors yet.").size(10.6).color(DIM));
+            }
+        });
+        self.selected_spot = selected_spot;
+        if toggle_picker_off {
+            self.picker_active = false;
+            self.picker_replace_active = false;
+        }
+        if pick_new {
+            self.picker_active = true;
+            self.picker_replace_active = false;
+            self.status = Some(
+                "Eyedropper: click a pixel in the image to pick a spot color (Esc to cancel)."
+                    .to_string(),
+            );
+            self.error = None;
+        }
+        if pick_replace {
+            self.picker_active = true;
+            self.picker_replace_active = true;
+            self.status = Some(
+                "Eyedropper: click a pixel to replace the selected spot's anchor color (Esc to cancel)."
+                    .to_string(),
+            );
+            self.error = None;
+        }
+
+        let Some(idx) = self
+            .selected_spot
+            .filter(|i| *i < self.settings.spots.len())
+        else {
+            return;
+        };
+        let mut spot = self.settings.spots[idx].clone();
+        let mut delete_spot = false;
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                swatch(ui, spot.swatch, 16.0);
+                ui.label(
+                    RichText::new(format!("Spot {}", idx + 1))
+                        .strong()
+                        .size(12.5)
+                        .color(TEXT),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("Delete").clicked() {
+                        delete_spot = true;
+                    }
+                    if !spot.is_neutral() && ui.small_button("Reset").clicked() {
+                        let anchor = spot.clone();
+                        spot = SpotAdjust {
+                            enabled: anchor.enabled,
+                            name: anchor.name,
+                            swatch: anchor.swatch,
+                            anchor_l: anchor.anchor_l,
+                            anchor_c: anchor.anchor_c,
+                            anchor_h: anchor.anchor_h,
+                            include_neighbors: anchor.include_neighbors,
+                            range_l: anchor.range_l,
+                            range_c: anchor.range_c,
+                            range_h: anchor.range_h,
+                            feather: anchor.feather,
+                            ..Default::default()
+                        };
+                        changed = true;
+                    }
+                });
+            });
+            ui.label(RichText::new(&spot.name).size(10.5).color(MUTED));
+            ui.add_space(2.0);
+            let mut enabled = spot.enabled;
+            if ui
+                .checkbox(&mut enabled, RichText::new("Active").size(11.0).color(TEXT))
+                .changed()
+            {
+                spot.enabled = enabled;
+                changed = true;
+            }
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!(
+                    "Anchor OKLCh  L {:.3} · C {:.3} · h {:.1}° · RGB #{:02X}{:02X}{:02X}",
+                    spot.anchor_l,
+                    spot.anchor_c,
+                    spot.anchor_h,
+                    spot.swatch[0],
+                    spot.swatch[1],
+                    spot.swatch[2]
+                ))
+                .size(10.4)
+                .color(DIM),
+            );
+            ui.add_space(6.0);
+
+            let grad_hue =
+                hue_gradient(spot.anchor_h, spot.anchor_l, spot.anchor_c.max(0.08), 45.0);
+            let mut v = spot.hue;
+            if gradient_slider(ui, "Hue", &mut v, -45.0..=45.0, 0.5, 0.0, "°", 1, &grad_hue) {
+                spot.hue = v;
+                changed = true;
+            }
+            ui.add_space(2.0);
+            let grad_chroma = chroma_gradient(
+                spot.anchor_h,
+                spot.anchor_l,
+                (spot.anchor_c * 1.6).max(0.08),
+            );
+            let mut v = spot.chroma * 100.0;
+            if gradient_slider(
+                ui,
+                "Saturation",
+                &mut v,
+                -100.0..=100.0,
+                1.0,
+                0.0,
+                "%",
+                0,
+                &grad_chroma,
+            ) {
+                spot.chroma = v / 100.0;
+                changed = true;
+            }
+            ui.add_space(2.0);
+            let grad_light =
+                lightness_gradient(spot.anchor_h, spot.anchor_l, spot.anchor_c.max(0.03));
+            let mut v = spot.lightness * 100.0;
+            if gradient_slider(
+                ui,
+                "Lightness",
+                &mut v,
+                -25.0..=25.0,
+                0.5,
+                0.0,
+                "%",
+                1,
+                &grad_light,
+            ) {
+                spot.lightness = v / 100.0;
+                changed = true;
+            }
+
+            ui.add_space(7.0);
+            ui.separator();
+            ui.add_space(4.0);
+            let mut neighbors = spot.include_neighbors;
+            if ui
+                .checkbox(
+                    &mut neighbors,
+                    RichText::new("Include lighter/darker gradient & neighbors")
+                        .size(11.2)
+                        .color(TEXT),
+                )
+                .on_hover_text(
+                    "Extend the correction from the picked color to a soft zone around it, including lighter and darker shades",
+                )
+                .changed()
+            {
+                spot.include_neighbors = neighbors;
+                changed = true;
+            }
+            if spot.include_neighbors {
+                ui.add_space(4.0);
+                if let Some(delta) = spot_gradient_ramp(ui, &spot) {
+                    spot.anchor_l = (spot.anchor_l + delta).clamp(0.02, 0.99);
+                    changed = true;
+                }
+                ui.label(
+                    RichText::new(
+                        "Click a shade to move the anchor. Top: original · Bottom: spot correction.",
+                    )
+                    .size(10.0)
+                    .color(DIM),
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("L ±").size(10.8).color(MUTED));
+                    let mut rl = spot.range_l;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut rl)
+                                .range(0.01..=0.5)
+                                .speed(0.005)
+                                .max_decimals(2),
+                        )
+                        .changed()
+                    {
+                        spot.range_l = rl;
+                        changed = true;
+                    }
+                    ui.label(RichText::new("C ±").size(10.8).color(MUTED));
+                    let mut rc = spot.range_c;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut rc)
+                                .range(0.01..=0.35)
+                                .speed(0.005)
+                                .max_decimals(2),
+                        )
+                        .changed()
+                    {
+                        spot.range_c = rc;
+                        changed = true;
+                    }
+                    ui.label(RichText::new("h ±").size(10.8).color(MUTED));
+                    let mut rh = spot.range_h;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut rh)
+                                .range(1.0..=180.0)
+                                .speed(0.5)
+                                .suffix("°")
+                                .max_decimals(0),
+                        )
+                        .changed()
+                    {
+                        spot.range_h = rh;
+                        changed = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Soft feather").size(10.8).color(MUTED));
+                    let mut f = spot.feather * 100.0;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut f)
+                                .range(0.0..=95.0)
+                                .speed(1.0)
+                                .suffix("%")
+                                .max_decimals(0),
+                        )
+                        .changed()
+                    {
+                        spot.feather = f / 100.0;
+                        changed = true;
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "full inside {:.0}% of range",
+                            (1.0 - spot.feather) * 100.0
+                        ))
+                        .size(10.0)
+                        .color(DIM),
+                    );
+                });
+            } else {
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(
+                        "Single-color mode: tight match around the picked color (L ±0.025 · C ±0.025 · h ±4°).",
+                    )
+                    .size(10.1)
+                    .color(DIM),
+                );
+            }
+        });
+        if delete_spot {
+            self.settings.spots.remove(idx);
+            self.selected_spot = if self.settings.spots.is_empty() {
+                None
+            } else {
+                Some(idx.min(self.settings.spots.len() - 1))
+            };
+            changed = true;
+        } else if changed {
+            self.settings.spots[idx] = spot;
+            self.settings.normalize();
+        }
+        if changed {
             self.mark_dirty();
         }
     }
@@ -1969,6 +2747,138 @@ impl App {
                 .size(10.2)
                 .color(DIM),
         );
+
+        self.section_pinned(ui);
+    }
+
+    fn section_pinned(&mut self, ui: &mut Ui) {
+        if self.pinned.is_empty() {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "Right-click the image to pin a fixed color measurement point in the inspector.",
+                )
+                .size(10.2)
+                .color(DIM),
+            );
+            return;
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("PINNED MEASUREMENT POINTS")
+                    .size(10.5)
+                    .strong()
+                    .color(MUTED),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .small_button("Clear all")
+                    .on_hover_text("Remove all pinned measurement points")
+                    .clicked()
+                {
+                    self.pinned.clear();
+                    self.status = Some("Cleared pinned measurement points.".to_string());
+                }
+            });
+        });
+        let hover = self.inspector.clone();
+        let mut remove: Option<usize> = None;
+        for (i, pin) in self.pinned.iter().enumerate() {
+            ui.add_space(5.0);
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    swatch(ui, pin.source_srgb8, 15.0);
+                    ui.label(
+                        RichText::new(format!("Pin {} · pixel {}, {}", i + 1, pin.px, pin.py))
+                            .strong()
+                            .size(11.4)
+                            .color(TEXT),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .small_button("×")
+                            .on_hover_text("Remove this pinned measurement point")
+                            .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                    });
+                });
+                ui.add_space(3.0);
+                kv_row(
+                    ui,
+                    "Source",
+                    &format!(
+                        "#{:02X}{:02X}{:02X}",
+                        pin.source_srgb8[0], pin.source_srgb8[1], pin.source_srgb8[2]
+                    ),
+                );
+                kv_row(
+                    ui,
+                    "R · G · B",
+                    &format!(
+                        "{} · {} · {}",
+                        pin.source16[0], pin.source16[1], pin.source16[2]
+                    ),
+                );
+                kv_row(
+                    ui,
+                    "CMYK",
+                    &format!(
+                        "{:.1} · {:.1} · {:.1} · {:.1} %",
+                        pin.report.core.cmyk[0] * 100.0,
+                        pin.report.core.cmyk[1] * 100.0,
+                        pin.report.core.cmyk[2] * 100.0,
+                        pin.report.core.cmyk[3] * 100.0
+                    ),
+                );
+                kv_row(ui, "TAC", &format!("{:.1}%", pin.report.tac_pct));
+                kv_row(
+                    ui,
+                    "OKLCh target",
+                    &format!(
+                        "L {:.3} · C {:.3} · h {:.1}°",
+                        pin.adjusted_oklch.l, pin.adjusted_oklch.c, pin.adjusted_oklch.h
+                    ),
+                );
+                kv_row(
+                    ui,
+                    "OKLCh print",
+                    &format!(
+                        "L {:.3} · C {:.3} · h {:.1}°",
+                        pin.proof_oklch.l, pin.proof_oklch.c, pin.proof_oklch.h
+                    ),
+                );
+                let lab = oklab_to_lab(pin.report.core.target_oklab);
+                kv_row(
+                    ui,
+                    "CIELAB D50",
+                    &format!("{:.1}  {:.1}  {:.1}", lab.l, lab.a, lab.b),
+                );
+                kv_row(
+                    ui,
+                    "ΔE2000 · ΔEOK",
+                    &format!(
+                        "{:.2} · {:.4}",
+                        pin.report.delta_e_2000, pin.report.delta_e_ok
+                    ),
+                );
+                if let Some(hover) = &hover {
+                    if hover.px != pin.px || hover.py != pin.py {
+                        let de = delta_e_2000(
+                            oklab_to_lab(pin.proof_oklch.to_oklab()),
+                            oklab_to_lab(hover.proof_oklch.to_oklab()),
+                        );
+                        kv_row(ui, "ΔE00 print vs pointer", &format!("{:.2}", de));
+                    }
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.pinned.remove(i);
+            self.status = Some("Removed a pinned measurement point.".to_string());
+        }
     }
 
     fn section_method(&mut self, ui: &mut Ui) {
@@ -2019,14 +2929,27 @@ impl App {
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.settings.hue.active_bands() > 0 || !self.settings.hue.is_neutral() {
-                            ui.label(
-                                RichText::new(format!(
+                        let active_spots = self.settings.active_spots();
+                        if self.settings.hue.active_bands() > 0
+                            || !self.settings.hue.is_neutral()
+                            || active_spots > 0
+                        {
+                            let mut parts = Vec::new();
+                            if self.settings.hue.active_bands() > 0
+                                || !self.settings.hue.is_neutral()
+                            {
+                                parts.push(format!(
                                     "Hue active: {}",
                                     self.settings.hue.active_bands()
-                                ))
-                                .size(10.5)
-                                .color(ACCENT_SOFT),
+                                ));
+                            }
+                            if active_spots > 0 {
+                                parts.push(format!("Spots active: {active_spots}"));
+                            }
+                            ui.label(
+                                RichText::new(parts.join(" · "))
+                                    .size(10.5)
+                                    .color(ACCENT_SOFT),
                             );
                         }
                     });
@@ -2063,10 +2986,50 @@ impl App {
                         zoom_action = Some(ZoomAction::Native);
                     }
                     ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    let picking = self.picker_active;
+                    let pick_label = if picking {
+                        "Picking color… (Esc)"
+                    } else {
+                        "Pick color"
+                    };
+                    let pick_text = RichText::new(pick_label)
+                        .size(11.0)
+                        .color(if picking { Color32::BLACK } else { TEXT });
+                    let pick_btn = egui::Button::new(pick_text)
+                        .fill(if picking { ACCENT } else { CARD_2 })
+                        .corner_radius(6.0);
+                    if ui
+                        .add_enabled(
+                            self.image.is_some(),
+                            pick_btn,
+                        )
+                        .on_hover_text(
+                            "Eyedropper: click a pixel to pick a color for spot calibration (Esc cancels)",
+                        )
+                        .clicked()
+                    {
+                        if picking {
+                            self.picker_active = false;
+                            self.picker_replace_active = false;
+                        } else {
+                            self.picker_active = true;
+                            self.picker_replace_active = false;
+                            self.status = Some(
+                                "Eyedropper: click a pixel in the image to pick a spot color (Esc to cancel)."
+                                    .to_string(),
+                            );
+                            self.error = None;
+                        }
+                    }
+                    ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Drag to pan · Wheel to zoom · Double-click to fit")
-                            .size(10.2)
-                            .color(DIM),
+                        RichText::new(
+                            "Drag to pan · Wheel to zoom · Right-click pins a measurement point · Double-click to fit",
+                        )
+                        .size(10.2)
+                        .color(DIM),
                     );
                 });
                 ui.add_space(6.0);
@@ -2205,6 +3168,26 @@ impl App {
                 image_rect = self.image_rect_for(canvas_rect, fit);
                 self.last_image_rect = Some(image_rect);
                 self.display_pct = image_rect.width() * ppp / img.width.max(1) as f32 * 100.0;
+
+                if resp.clicked_by(egui::PointerButton::Primary)
+                    && self.picker_active
+                    && !over_divider
+                {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        if let Some((px, py)) = Self::pixel_from_pos(&img, image_rect, canvas_rect, pos)
+                        {
+                            self.pick_spot_color(px, py);
+                        }
+                    }
+                }
+                if resp.clicked_by(egui::PointerButton::Secondary) {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        if let Some((px, py)) = Self::pixel_from_pos(&img, image_rect, canvas_rect, pos)
+                        {
+                            self.add_pinned_point(px, py);
+                        }
+                    }
+                }
                 if self.detail_required() {
                     if self.detail.is_none() {
                         self.detail_dirty = true;
@@ -2216,7 +3199,13 @@ impl App {
 
                 let visible_rect = image_rect.intersect(canvas_rect);
                 let div_x = egui::lerp(image_rect.left()..=image_rect.right(), self.split);
-                if pan_drag && !over_divider && self.zoom > 1.0 {
+                if self.picker_active
+                    && resp.hovered()
+                    && pointer_pos.is_some_and(|p| canvas_rect.contains(p))
+                    && !over_divider
+                {
+                    ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                } else if pan_drag && !over_divider && self.zoom > 1.0 {
                     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 } else if resp.hovered()
                     && self.zoom > 1.0
@@ -2406,6 +3395,37 @@ impl App {
                     );
                 }
 
+                for (i, pin) in self.pinned.iter().enumerate() {
+                    let fx = (pin.px as f32 + 0.5) / img.width as f32;
+                    let fy = (pin.py as f32 + 0.5) / img.height as f32;
+                    let p = pos2(
+                        image_rect.left() + fx * image_rect.width(),
+                        image_rect.top() + fy * image_rect.height(),
+                    );
+                    if canvas_rect.contains(p) {
+                        painter.circle_stroke(p, 8.0, Stroke::new(2.0_f32, Color32::from_black_alpha(210)));
+                        painter.circle_filled(
+                            p,
+                            5.5,
+                            Color32::from_rgb(
+                                pin.source_srgb8[0],
+                                pin.source_srgb8[1],
+                                pin.source_srgb8[2],
+                            ),
+                        );
+                        painter.circle_stroke(p, 5.5, Stroke::new(1.4_f32, Color32::WHITE));
+                        let badge = pos2(p.x + 11.0, p.y - 11.0);
+                        painter.circle_filled(badge, 7.5, ACCENT);
+                        painter.text(
+                            badge,
+                            Align2::CENTER_CENTER,
+                            format!("{}", i + 1),
+                            FontId::monospace(9.0),
+                            Color32::WHITE,
+                        );
+                    }
+                }
+
                 if let Some((px, py)) = self.hover_px {
                     let fx = (px as f32 + 0.5) / img.width as f32;
                     let fy = (py as f32 + 0.5) / img.height as f32;
@@ -2414,6 +3434,29 @@ impl App {
                         image_rect.top() + fy * image_rect.height(),
                     );
                     if canvas_rect.contains(p) {
+                        if self.picker_active {
+                            painter.circle_stroke(
+                                p,
+                                10.0,
+                                Stroke::new(1.6_f32, ACCENT),
+                            );
+                            painter.line_segment(
+                                [pos2(p.x - 15.0, p.y), pos2(p.x - 6.0, p.y)],
+                                Stroke::new(1.6_f32, Color32::WHITE),
+                            );
+                            painter.line_segment(
+                                [pos2(p.x + 6.0, p.y), pos2(p.x + 15.0, p.y)],
+                                Stroke::new(1.6_f32, Color32::WHITE),
+                            );
+                            painter.line_segment(
+                                [pos2(p.x, p.y - 15.0), pos2(p.x, p.y - 6.0)],
+                                Stroke::new(1.6_f32, Color32::WHITE),
+                            );
+                            painter.line_segment(
+                                [pos2(p.x, p.y + 6.0), pos2(p.x, p.y + 15.0)],
+                                Stroke::new(1.6_f32, Color32::WHITE),
+                            );
+                        }
                         painter.circle_filled(p, 5.0, Color32::from_black_alpha(180));
                         painter.circle_filled(p, 3.0, Color32::WHITE);
                     }
@@ -2425,7 +3468,7 @@ impl App {
                     String::new()
                 };
                 let foot = format!(
-                    "{} × {} px · Source: {} · Output: {} · TAC max {:.0}%{}",
+                    "{} × {} px · Source: {} · Output: {} · TAC max {:.0}% · Right-click: pin measurement point{}",
                     img.width,
                     img.height,
                     self.profile_note,
@@ -2541,7 +3584,7 @@ impl App {
             .resizable(false)
             .default_width(560.0)
             .show(ctx, |ui| {
-                ui.label(RichText::new("Farbkonvertierer 0.2.2").strong().size(18.0).color(TEXT));
+                ui.label(RichText::new("Farbkonvertierer 0.3.0").strong().size(18.0).color(TEXT));
                 ui.label(RichText::new("Color-faithful RGB → CMYK conversion in Rust").color(ACCENT_SOFT).size(12.0));
                 ui.add_space(8.0);
                 ui.label(
@@ -2693,6 +3736,111 @@ fn painter_logo(ui: &mut Ui, size: f32) {
         Color32::from_rgb(10, 14, 22),
     );
     p.circle_filled(inner.center(), inner.width() * 0.25, CYAN);
+}
+
+fn spot_chip(ui: &mut Ui, swatch_rgb: [u8; 3], label: &str, selected: bool) -> egui::Response {
+    let text_width = (label.chars().count() as f32 * 6.6).clamp(24.0, 170.0);
+    let desired = vec2(text_width + 34.0, 26.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    let fill = if selected {
+        Color32::from_rgb(38, 60, 98)
+    } else if resp.hovered() {
+        CARD_HOVER
+    } else {
+        CARD_2
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 7.0, fill);
+    if selected {
+        p.rect_stroke(rect, 7.0, Stroke::new(1.0_f32, ACCENT), StrokeKind::Inside);
+    }
+    p.circle_filled(
+        pos2(rect.left() + 14.0, rect.center().y),
+        5.5,
+        Color32::from_rgb(swatch_rgb[0], swatch_rgb[1], swatch_rgb[2]),
+    );
+    let visible: String = if label.chars().count() > 24 {
+        label.chars().take(23).collect::<String>() + "…"
+    } else {
+        label.to_string()
+    };
+    p.text(
+        pos2(rect.left() + 24.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        visible,
+        FontId::proportional(11.0),
+        if selected { Color32::WHITE } else { TEXT },
+    );
+    resp
+}
+
+/// Two-row clickable ramp: original shades on top, spot-corrected shades below.
+/// Returns the clicked lightness delta relative to the current anchor.
+fn spot_gradient_ramp(ui: &mut Ui, spot: &SpotAdjust) -> Option<f32> {
+    let width = ui.available_width().max(80.0);
+    let row_h = 19.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h * 2.0 + 6.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6.0, Color32::from_rgb(15, 20, 30));
+    let top = Rect::from_min_max(
+        pos2(rect.left() + 3.0, rect.top() + 3.0),
+        pos2(rect.right() - 3.0, rect.top() + 3.0 + row_h),
+    );
+    let bottom = Rect::from_min_max(
+        pos2(top.left(), top.bottom() + 3.0),
+        pos2(top.right(), top.bottom() + 3.0 + row_h),
+    );
+    let segments = 40usize;
+    let lr = spot.range_l.max(0.01);
+    for i in 0..segments {
+        let t0 = i as f32 / segments as f32;
+        let t1 = (i + 1) as f32 / segments as f32;
+        let shade = |t: f32| (spot.anchor_l + (t * 2.0 - 1.0) * lr).clamp(0.02, 0.99);
+        let mid = (shade(t0) + shade(t1)) * 0.5;
+        let source = Oklch {
+            l: mid,
+            c: spot.anchor_c,
+            h: spot.anchor_h,
+        };
+        let x0 = egui::lerp(top.left()..=top.right(), t0);
+        let x1 = egui::lerp(top.left()..=top.right(), t1);
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x0, top.top()), pos2(x1, top.bottom())),
+            0.0,
+            oklch_color(source),
+        );
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x0, bottom.top()), pos2(x1, bottom.bottom())),
+            0.0,
+            oklch_color(spot.adjusted_lch(source)),
+        );
+    }
+    let cx = top.center().x;
+    painter.line_segment(
+        [pos2(cx, top.top()), pos2(cx, bottom.bottom())],
+        Stroke::new(1.0_f32, Color32::from_white_alpha(150)),
+    );
+    painter.text(
+        pos2(top.left() + 4.0, top.top() + 2.0),
+        Align2::LEFT_TOP,
+        "Original",
+        FontId::proportional(9.0),
+        Color32::from_white_alpha(210),
+    );
+    painter.text(
+        pos2(bottom.left() + 4.0, bottom.top() + 2.0),
+        Align2::LEFT_TOP,
+        "Spot corrected",
+        FontId::proportional(9.0),
+        Color32::from_white_alpha(210),
+    );
+    if resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((pos.x - top.left()) / top.width().max(1.0)).clamp(0.0, 1.0);
+            return Some((t * 2.0 - 1.0) * lr);
+        }
+    }
+    None
 }
 
 fn band_button(ui: &mut Ui, def: &HueBandDef, selected: bool) -> egui::Response {

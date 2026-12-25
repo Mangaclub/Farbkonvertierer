@@ -435,7 +435,7 @@ impl Converter {
     #[inline]
     pub fn adjusted_target(&self, source_rgb: [f32; 3]) -> Oklab {
         let base = self.transforms.source_to_oklab(source_rgb);
-        self.settings.hue.apply(base)
+        self.settings.apply_color(base)
     }
 
     #[inline]
@@ -949,6 +949,36 @@ mod tests {
             mapped_count >= 4,
             "expected most saturated primaries to be gamut-mapped, got {mapped_count}"
         );
+    }
+
+    #[test]
+    fn spot_calibration_changes_picked_color_only() {
+        use crate::settings::SpotAdjust;
+
+        let base = converter(Settings::default());
+        let blue_rgb = [0.1, 0.2, 0.95];
+        let red_rgb = [0.95, 0.1, 0.1];
+        let anchor = base.transforms.source_to_oklab(blue_rgb).to_oklch();
+        let blue_before = base.report(blue_rgb).core.target_oklab.to_oklch();
+        let red_before = base.report(red_rgb).core.target_oklab.to_oklch();
+
+        let mut settings = Settings::default();
+        settings.spots.push(SpotAdjust {
+            anchor_l: anchor.l,
+            anchor_c: anchor.c,
+            anchor_h: anchor.h,
+            hue: 15.0,
+            chroma: 0.2,
+            ..Default::default()
+        });
+        let tuned = converter(settings);
+        let blue_after = tuned.report(blue_rgb).core.target_oklab.to_oklch();
+        let red_after = tuned.report(red_rgb).core.target_oklab.to_oklch();
+        let hue_shift = crate::color::hue_distance(blue_before.h, blue_after.h);
+        assert!(hue_shift > 10.0, "hue shift={hue_shift}");
+        assert!(blue_after.c > blue_before.c);
+        let red_shift = crate::color::hue_distance(red_before.h, red_after.h);
+        assert!(red_shift < 0.01, "red shift={red_shift}");
     }
 
     #[test]
