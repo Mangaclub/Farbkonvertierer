@@ -45,9 +45,26 @@
 
 ### Prebuilt binaries
 
-A prebuilt **Windows (x64)** archive (`farbkonvertierer-windows-x64.zip`) is attached to the [latest release](https://github.com/Mangaclub/Farbkonvertierer/releases/latest). The demo image and ECI profiles are embedded in the binary; the archive only contains the executable, `README.md` and `LICENSE`.
+Archives for all supported platforms are attached to the [latest release](https://github.com/Mangaclub/Farbkonvertierer/releases/latest). The demo image and ECI profiles are embedded in every binary; each archive contains the executable, `README.md`, `README.de.md` and `LICENSE`.
 
-**Linux and macOS** are built from source (see below).
+| Platform | Archive | Binary | Requirements |
+|---|---|---|---|
+| Windows x64 | `farbkonvertierer-windows-x64.zip` | `farbkonvertierer.exe` | Windows 10+ |
+| Linux x64 | `farbkonvertierer-linux-x64.tar.gz` | `farbkonvertierer` | glibc ≥ 2.17, X11 or Wayland, OpenGL/EGL |
+| macOS Apple Silicon | `farbkonvertierer-macos-arm64.tar.gz` | `farbkonvertierer` | macOS ≥ 11 |
+| macOS Intel | `farbkonvertierer-macos-x64.tar.gz` | `farbkonvertierer` | macOS ≥ 10.13 |
+
+> **Note on the Linux/macOS builds:** The Windows binary is built and tested locally. The Linux and macOS binaries are cross-compiled from Windows (Zig / `cargo-zigbuild`, see [docs/cross-build.md](docs/cross-build.md)) because no Linux or macOS test machine was available — they are provided as a convenience and may need testing on your distribution/OS version. The macOS ARM64 binary is ad-hoc linker-signed; if Gatekeeper blocks a downloaded copy, clear the quarantine flag and run it from a terminal:
+
+```bash
+chmod +x farbkonvertierer
+xattr -dr com.apple.quarantine farbkonvertierer
+./farbkonvertierer
+```
+
+On Linux, extract the archive and run `./farbkonvertierer`. The binary links only against glibc (`libc`, `libm`, `libpthread`, `libdl`) and loads X11/Wayland/EGL/OpenGL through `dlopen` at runtime; install your distribution's usual desktop packages (`libx11`, `libxkbcommon`, `libwayland-client`, `libegl`/`libgl`) if they are missing.
+
+**Linux and macOS** can of course also be built natively from source (see below).
 
 ### From source
 
@@ -273,6 +290,7 @@ assets/
 docs/
   research.md    Research, algorithms, benchmarks, sources (English)
   forschung.md   Original German research notes
+  cross-build.md Notes on cross-compiling Linux/macOS binaries from Windows
   screenshot.png, screenshot_blau.png, screenshot_zoom.png  GUI screenshots
 tests/
   cli_smoke.rs   End-to-end CLI test
@@ -317,6 +335,7 @@ Changes to color math, gamut mapping or GCR should come with a matching benchmar
 
 - [docs/research.md](docs/research.md) – research in English: ICC, CSS Color 4 Local-MINDE, tetrahedral LUT (Luxen 2026), colorimetric GCR optimization, BPC findings, zoom/detail architecture, evaluation, sources.
 - [docs/forschung.md](docs/forschung.md) – German research notes.
+- [docs/cross-build.md](docs/cross-build.md) – how the Linux and macOS binaries are cross-compiled from Windows (Zig / `cargo-zigbuild`, static checks, caveats).
 - [README.de.md](README.de.md) – German README overview.
 - [assets/profiles/README.md](assets/profiles/README.md) – origin and use of the ECI profiles.
 - `farbkonvertierer benchmark --json` – machine-readable method and LUT report.

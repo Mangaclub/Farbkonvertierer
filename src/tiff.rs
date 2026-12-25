@@ -207,7 +207,7 @@ pub fn write_cmyk_tiff_u8(
         &flat,
         icc,
         description,
-        "Farbkonvertierer 0.2 (Rust)",
+        "Farbkonvertierer 0.2.1 (Rust)",
         dpi,
     )
 }
@@ -238,7 +238,7 @@ pub fn write_cmyk_tiff_u16(
         &flat,
         icc,
         description,
-        "Farbkonvertierer 0.2 (Rust)",
+        "Farbkonvertierer 0.2.1 (Rust)",
         dpi,
     )
 }

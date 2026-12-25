@@ -46,9 +46,26 @@
 
 ### Fertige Binaries
 
-Für **Windows (x64)** steht im [aktuellen Release](https://github.com/Mangaclub/Farbkonvertierer/releases/latest) ein vorgebautes Archiv (`farbkonvertierer-windows-x64.zip`) bereit. Demo-Bild und ECI-Profile sind ins Binary eingebettet – das Archiv enthält nur die ausführbare Datei sowie `README.md` und `LICENSE`.
+Im [aktuellen Release](https://github.com/Mangaclub/Farbkonvertierer/releases/latest) stehen Archive für alle unterstützten Plattformen bereit. Demo-Bild und ECI-Profile sind in jedes Binary eingebettet; jedes Archiv enthält die ausführbare Datei, `README.md`, `README.de.md` und `LICENSE`.
 
-**Linux und macOS** werden aus dem Quellcode gebaut (siehe unten).
+| Plattform | Archiv | Binary | Voraussetzungen |
+|---|---|---|---|
+| Windows x64 | `farbkonvertierer-windows-x64.zip` | `farbkonvertierer.exe` | Windows 10+ |
+| Linux x64 | `farbkonvertierer-linux-x64.tar.gz` | `farbkonvertierer` | glibc ≥ 2.17, X11 oder Wayland, OpenGL/EGL |
+| macOS Apple Silicon | `farbkonvertierer-macos-arm64.tar.gz` | `farbkonvertierer` | macOS ≥ 11 |
+| macOS Intel | `farbkonvertierer-macos-x64.tar.gz` | `farbkonvertierer` | macOS ≥ 10.13 |
+
+> **Hinweis zu den Linux-/macOS-Builds:** Das Windows-Binary wird lokal gebaut und getestet. Die Linux- und macOS-Binaries werden von Windows aus cross-kompiliert (Zig / `cargo-zigbuild`, siehe [docs/cross-build.md](docs/cross-build.md)), da keine Linux-/macOS-Testmaschine verfügbar war – sie sind als Komfort-Angebot gedacht und sollten auf der eigenen Distribution/OS-Version getestet werden. Das macOS-ARM64-Binary ist ad-hoc gelinkt-signiert; falls Gatekeeper eine heruntergeladene Kopie blockiert, Quarantäne-Flag entfernen und im Terminal starten:
+
+```bash
+chmod +x farbkonvertierer
+xattr -dr com.apple.quarantine farbkonvertierer
+./farbkonvertierer
+```
+
+Unter Linux das Archiv entpacken und `./farbkonvertierer` starten. Das Binary linkt nur gegen glibc (`libc`, `libm`, `libpthread`, `libdl`) und lädt X11/Wayland/EGL/OpenGL zur Laufzeit per `dlopen`; falls nötig, die üblichen Desktop-Pakete der Distribution installieren (`libx11`, `libxkbcommon`, `libwayland-client`, `libegl`/`libgl`).
+
+**Linux und macOS** können natürlich auch nativ aus dem Quellcode gebaut werden (siehe unten).
 
 ### Aus dem Quellcode
 
@@ -318,6 +335,7 @@ cargo test
 
 - [docs/research.md](docs/research.md) – ausführliche Recherche (Englisch): ICC, CSS Color 4 Local-MINDE, tetraedrische LUT (Luxen 2026), farbmetrische GCR-Optimierung, BPC-Befund, Zoom-/Detail-Architektur, Bewertung, Quellen.
 - [docs/forschung.md](docs/forschung.md) – deutsche Original-Recherche.
+- [docs/cross-build.md](docs/cross-build.md) – Cross-Build der Linux-/macOS-Binaries von Windows (Zig / `cargo-zigbuild`, statische Prüfungen, Einschränkungen).
 - [README.md](README.md) – vollständige englische Dokumentation (Hauptsprache).
 - [assets/profiles/README.md](assets/profiles/README.md) – Herkunft und Nutzung der ECI-Profile.
 - `farbkonvertierer benchmark --json` – maschinenlesbarer Methoden- und LUT-Report.
