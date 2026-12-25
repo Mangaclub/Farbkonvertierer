@@ -1,20 +1,20 @@
-# ECI-ICC-Profile
+# ECI ICC Profiles
 
-Diese Dateien sind unveränderte Originalprofile der **European Color Initiative (ECI)**,
-<https://eci.org>, und unterliegen den Bedingungen der ECI (© European Color Initiative).
-Sie werden hier als Standard-Referenzdruckbedingungen für die direkte Verwendung in der
-Software mitgeliefert. Für Produktionsdruck sollte das eigene, auf Papier und Maschine
-gemessene Profil geladen werden.
+These files are unmodified original profiles from the **European Color Initiative (ECI)**,
+<https://eci.org>, and are subject to ECI terms (© European Color Initiative). They are
+bundled as standard reference printing conditions for direct use in the software. For
+production printing, load your own profile measured for the specific paper and press.
 
-| Datei | Profil | Charakterisierung | Bezug |
+*Deutsche Fassung: [README.de.md](README.de.md).*
+
+| File | Profile | Characterization | Source |
 |---|---|---|---|
-| `PSOcoated_v3.icc` | PSO Coated v3 | FOGRA51 · ISO 12647-2:2013, Premium Coated | ECI-Download `pso-coated_v3.zip` |
-| `PSOuncoated_v3_FOGRA52.icc` | PSO Uncoated v3 | FOGRA52 · ISO 12647-2:2013, Naturpapier | ECI-Download `pso-uncoated_v3_fogra52.zip` |
-| `eciCMYK_v2.icc` | eciCMYK v2 | FOGRA53/FOGRA59, medienneutraler Austauschraum | ECI-Download `eci_cmyk_v2.zip` |
+| `PSOcoated_v3.icc` | PSO Coated v3 | FOGRA51 · ISO 12647-2:2013, Premium Coated | ECI download `pso-coated_v3.zip` |
+| `PSOuncoated_v3_FOGRA52.icc` | PSO Uncoated v3 | FOGRA52 · ISO 12647-2:2013, uncoated paper | ECI download `pso-uncoated_v3_fogra52.zip` |
+| `eciCMYK_v2.icc` | eciCMYK v2 | FOGRA53/FOGRA59, media-neutral exchange space | ECI download `eci_cmyk_v2.zip` |
 
-Laut ECI-Infoblatt zu PSO Coated v3: Schwarzstart 10 %, TAC 300 %, maximales Schwarz 96 %.
+According to the ECI data sheet for PSO Coated v3: black start 10 %, TAC 300 %, maximum black 96 %.
 
-Die Profile werden von der Software auch mitgeliefert, weil eine farbtreue
-RGB→CMYK-Konvertierung ohne charakterisierten Druckprozess nicht möglich ist. Eigene
-Profile können in der GUI unter „Eigenes CMYK-Profil laden …“ oder in der CLI mit
-`--profile <pfad.icc>` verwendet werden.
+The profiles are bundled because color-faithful RGB→CMYK conversion is impossible
+without a characterized printing process. Custom profiles can be loaded in the GUI via
+“Load custom CMYK profile…” or in the CLI via `--profile <path.icc>`.

@@ -1,4 +1,4 @@
-//! Farbtreue-Kennzahlen mit Streaming-Histogrammen (keine großen Sortierungen).
+//! Color fidelity metrics with streaming histograms (no large sorts).
 
 use serde::{Deserialize, Serialize};
 
@@ -13,9 +13,9 @@ pub struct Stats {
     pub mean_de_ok: f32,
     pub p95_de_ok: f32,
     pub max_de_ok: f32,
-    /// Anteil der Pixel mit ΔEOK > 0,02 (sichtbare Abweichung / Gamut-Komprimierung)
+    /// Share of pixels with ΔEOK > 0.02 (visible deviation / gamut compression)
     pub beyond_jnd_pct: f32,
-    /// Anteil der Pixel, bei denen OKLCh Local-MINDE aktiv eingreifen musste
+    /// Share of pixels where OKLCh Local-MINDE had to intervene actively
     pub mapped_pct: f32,
     pub max_tac_pct: f32,
     pub mean_tac_pct: f32,

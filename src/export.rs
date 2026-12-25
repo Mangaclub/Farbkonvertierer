@@ -1,4 +1,4 @@
-//! Vollauflösende Exporte: CMYK-TIFF mit ICC, Softproof-PNG, Farbauszüge, Analyse.
+//! Full-resolution exports: CMYK TIFF with ICC, soft-proof PNG, plates, analysis.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -153,7 +153,7 @@ pub fn export_cmyk_tiff(
             )?;
             ink
         }
-        other => anyhow::bail!("Ungültige TIFF-Bittiefe: {other} (erlaubt: 8 oder 16)"),
+        other => anyhow::bail!("Invalid TIFF bit depth: {other} (allowed: 8 or 16)"),
     };
     Ok(ExportInfo {
         path: path.to_path_buf(),
@@ -165,7 +165,7 @@ pub fn export_cmyk_tiff(
     })
 }
 
-/// Vollauflösendes Softproof-PNG (sRGB, 8 Bit).
+/// Full-resolution soft-proof PNG (sRGB, 8 bit).
 pub fn export_softproof_png(
     converter: &Converter,
     img: &SourceImage,
@@ -195,7 +195,7 @@ pub fn export_softproof_png(
     })
 }
 
-/// Vier Graustufen-Farbauszüge im angegebenen Ordner.
+/// Four grayscale ink plates in the given folder.
 pub fn export_plates(
     converter: &Converter,
     img: &SourceImage,
@@ -207,7 +207,7 @@ pub fn export_plates(
         .path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("bild");
+        .unwrap_or("image");
     let paths = save_plates_png(dir, stem, img.width, img.height, &cmyk8)?;
     let info = ExportInfo {
         path: paths[0].clone(),
@@ -220,7 +220,7 @@ pub fn export_plates(
     Ok((paths, info))
 }
 
-/// Exakte Stichprobenanalyse des Vollbilds (keine LUT-Näherung).
+/// Exact sample analysis of the full image (no LUT approximation).
 pub fn analyze_source_image(converter: &Converter, img: &SourceImage, max_samples: usize) -> Stats {
     let t0 = Instant::now();
     let n = img.pixels16.len();
@@ -250,7 +250,7 @@ pub fn analyze_source_image(converter: &Converter, img: &SourceImage, max_sample
     acc.finish(t0.elapsed().as_secs_f32() * 1000.0)
 }
 
-/// Konvertiert ein einzelnes Pixel vollständig (Inspektor).
+/// Converts a single pixel completely (inspector).
 pub fn inspect_pixel(converter: &Converter, img: &SourceImage, x: u32, y: u32) -> PixelReport {
     converter.report(img.pixel_f32(x, y))
 }
@@ -298,7 +298,7 @@ mod tests {
         assert!(info.ink.max_tac_pct <= 300.1);
         let bytes = std::fs::read(&tif).unwrap();
         assert_eq!(&bytes[0..2], b"II");
-        // Pixel 0 muss mit dem direkten Pixelreport übereinstimmen (Reihenfolge erhalten).
+        // Pixel 0 must match the direct pixel report (order preserved).
         let rep = inspect_pixel(&conv, &img, 0, 0);
         let (pixels, _) = convert_full_cmyk16(&conv, &img);
         for c in 0..4 {

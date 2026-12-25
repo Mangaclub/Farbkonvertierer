@@ -1,5 +1,5 @@
-//! Konvertierungs-Pipeline: Quell-RGB → OKLab → Slider → Gamut-Mapping →
-//! ICC-Trennung oder farbmetrische GCR-Optimierung → Tintensteuerung.
+//! Conversion pipeline: source RGB → OKLab → sliders → gamut mapping →
+//! ICC separation or colorimetric GCR optimization → ink control.
 
 use std::sync::Arc;
 
@@ -42,36 +42,36 @@ fn opts(intent: moxcms::RenderingIntent) -> TransformOptions {
 fn apply3(t: &Arc<TransformF32Executor>, src: [f32; 3]) -> [f32; 3] {
     let mut dst = [0.0f32; 3];
     t.transform(&src, &mut dst)
-        .expect("moxcms 3→3 Transformation fehlgeschlagen");
+        .expect("moxcms 3→3 transform failed");
     dst
 }
 
 fn apply3_to_4(t: &Arc<TransformF32Executor>, src: [f32; 3]) -> [f32; 4] {
     let mut dst = [0.0f32; 4];
     t.transform(&src, &mut dst)
-        .expect("moxcms 3→4 Transformation fehlgeschlagen");
+        .expect("moxcms 3→4 transform failed");
     dst
 }
 
 fn apply4_to_3(t: &Arc<TransformF32Executor>, src: [f32; 4]) -> [f32; 3] {
     let mut dst = [0.0f32; 3];
     t.transform(&src, &mut dst)
-        .expect("moxcms 4→3 Transformation fehlgeschlagen");
+        .expect("moxcms 4→3 transform failed");
     dst
 }
 
-/// Wiederverwendbare ICC-Transformationen für ein Quell-/Zielprofil-Paar.
+/// Reusable ICC transforms for a source/output profile pair.
 pub struct TransformSet {
     pub source: InputProfileSpec,
     pub output_profile: Arc<ColorProfile>,
     pub output_bytes: Arc<Vec<u8>>,
     pub output_id: String,
     pub output_name: String,
-    /// Wird pro Quellprofil fest gewählt, damit die Abbildung stetig bleibt:
-    /// sRGB-Quellen → sRGB-Pfad, alle anderen (Weitgamut/ICC) → ProPhoto-Pfad.
+    /// Fixed per source profile so the mapping stays continuous:
+    /// sRGB sources → sRGB path, all others (wide gamut/ICC) → ProPhoto path.
     separation_path: SeparationPath,
-    /// Mediensschwarzpunkt des Ausgabeprofils in XYZ (D50) für die
-    /// Schwarzpunktkompensation des CMYK→PCS-Vorwärtsmodells.
+    /// Media black point of the output profile in XYZ (D50) for
+    /// black point compensation of the CMYK→PCS forward model.
     black_point_xyz: [f32; 3],
     transforms: Transforms,
 }
@@ -79,7 +79,7 @@ pub struct TransformSet {
 impl TransformSet {
     pub fn bundled(source: InputProfileSpec, output_id: &str) -> Result<Self> {
         let info = crate::profiles::bundled_output(output_id)
-            .with_context(|| format!("Unbekanntes Ausgabeprofil '{output_id}'"))?;
+            .with_context(|| format!("Unknown output profile '{output_id}'"))?;
         let profile = load_bundled_output(output_id)?;
         Self::build(
             source,
@@ -118,10 +118,10 @@ impl TransformSet {
             let src = source.moxcms_profile()?;
             let to_pp = src
                 .create_transform_f32(Layout::Rgb, &prophoto, Layout::Rgb, rel)
-                .context("Quellprofil → ProPhoto Arbeitsraum konnte nicht erstellt werden")?;
+                .context("Could not create source profile → ProPhoto working space transform")?;
             let to_srgb = src
                 .create_transform_f32(Layout::Rgb, &srgb, Layout::Rgb, rel)
-                .context("Quellprofil → sRGB konnte nicht erstellt werden")?;
+                .context("Could not create source profile → sRGB transform")?;
             (Some(to_pp), Some(to_srgb))
         };
 
@@ -136,12 +136,12 @@ impl TransformSet {
             let o = opts(intent);
             srgb_to_cmyk.push(
                 srgb.create_transform_f32(Layout::Rgb, &output_profile, Layout::Rgba, o)
-                    .context("sRGB → CMYK Transform konnte nicht erstellt werden")?,
+                    .context("Could not create sRGB → CMYK transform")?,
             );
             prophoto_to_cmyk.push(
                 prophoto
                     .create_transform_f32(Layout::Rgb, &output_profile, Layout::Rgba, o)
-                    .context("ProPhoto → CMYK Transform konnte nicht erstellt werden")?,
+                    .context("Could not create ProPhoto → CMYK transform")?,
             );
         }
         let cmyk_to_prophoto = output_profile
@@ -151,7 +151,7 @@ impl TransformSet {
                 Layout::Rgb,
                 opts(moxcms::RenderingIntent::RelativeColorimetric),
             )
-            .context("CMYK → ProPhoto Transform konnte nicht erstellt werden")?;
+            .context("Could not create CMYK → ProPhoto transform")?;
 
         let separation_path = if source.effective_builtin() == Some(BuiltinRgbSpace::Srgb) {
             SeparationPath::Srgb
@@ -159,15 +159,15 @@ impl TransformSet {
             SeparationPath::ProPhoto
         };
 
-        // Medien-Schwarzpunkt: PCS-Schwarz relativ farbmetrisch trennen und über A2B
-        // die tatsächliche Farbe des maximalen Schwarzaufbaus messen.
+        // Media black point: separate PCS black relative colorimetric and measure
+        // the actual color of the maximum black build via A2B.
         let cmyk_black = apply3_to_4(&srgb_to_cmyk[1], [0.0, 0.0, 0.0]);
         let pp_black = apply4_to_3(&cmyk_to_prophoto, cmyk_black);
         let xyz_black = prophoto_to_xyz_d50(pp_black);
         let mut black_point_xyz = [0.0f32; 3];
         for i in 0..3 {
             let bp = xyz_black[i].clamp(0.0, D50[i] * 0.5);
-            // Kein echtes Schwarz? Dann BPC deaktivieren (Identität).
+            // No true black? Then disable BPC (identity).
             black_point_xyz[i] = if xyz_black[1] < 1e-4 { 0.0 } else { bp };
         }
 
@@ -185,17 +185,17 @@ impl TransformSet {
                 srgb_to_cmyk: srgb_to_cmyk
                     .try_into()
                     .ok()
-                    .expect("vier Intent-Transforms"),
+                    .expect("four intent transforms"),
                 prophoto_to_cmyk: prophoto_to_cmyk
                     .try_into()
                     .ok()
-                    .expect("vier Intent-Transforms"),
+                    .expect("four intent transforms"),
                 cmyk_to_prophoto,
             },
         })
     }
 
-    /// Exakte Quell-RGB → OKLab (Matrix/TRC für eingebaute Räume, ICC für Sonderfälle).
+    /// Exact source RGB → OKLab (matrix/TRC for built-in spaces, ICC for special cases).
     #[inline]
     pub fn source_to_oklab(&self, rgb: [f32; 3]) -> Oklab {
         if let Some(space) = self.source.effective_builtin() {
@@ -205,7 +205,7 @@ impl TransformSet {
                 .transforms
                 .custom_to_prophoto
                 .as_ref()
-                .expect("custom source transform fehlt");
+                .expect("custom source transform missing");
             let pp = apply3(t, rgb);
             prophoto_to_oklab(pp)
         }
@@ -220,12 +220,12 @@ impl TransformSet {
                 .transforms
                 .custom_to_srgb
                 .as_ref()
-                .expect("custom srgb transform fehlt");
+                .expect("custom sRGB transform missing");
             apply3(t, rgb)
         }
     }
 
-    /// Batch-Vorschau des Originals in sRGB (für die linke Seite des Split-Views).
+    /// Batch preview of the original in sRGB (for the left side of the split view).
     pub fn original_preview_rgb8(&self, rgb8: &[[u8; 3]]) -> Vec<u8> {
         if let Some(space) = self.source.effective_builtin() {
             use rayon::prelude::*;
@@ -247,7 +247,7 @@ impl TransformSet {
                 .transforms
                 .custom_to_srgb
                 .as_ref()
-                .expect("custom srgb transform fehlt");
+                .expect("custom sRGB transform missing");
             let mut src = Vec::with_capacity(rgb8.len() * 3);
             for p in rgb8 {
                 src.extend_from_slice(&[
@@ -258,7 +258,7 @@ impl TransformSet {
             }
             let mut dst = vec![0.0f32; src.len()];
             t.transform(&src, &mut dst)
-                .expect("custom → sRGB Batch-Transform");
+                .expect("custom → sRGB batch transform");
             dst.into_iter()
                 .map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
                 .collect()
@@ -270,8 +270,8 @@ impl TransformSet {
         self.separation_path
     }
 
-    /// Vorwärts-BPC im PCS: bildet PCS-Schwarz (0) auf den Geräteschwarzpunkt ab
-    /// und lässt Weiß unverändert. Wird nur bei relativ farbmetrischem Intent verwendet.
+    /// Forward BPC in PCS: maps PCS black (0) to the device black point
+    /// and leaves white unchanged. Used only with relative colorimetric intent.
     #[inline]
     fn forward_bpc_xyz(&self, xyz: [f32; 3]) -> [f32; 3] {
         let mut out = [0.0f32; 3];
@@ -291,10 +291,10 @@ impl TransformSet {
         path: SeparationPath,
     ) -> [f32; 4] {
         let xyz = oklab_to_xyz_d50(target);
-        // Relativ farbmetrisch: BPC vor der Profil-B2A anwenden, damit die
-        // Rückabbildung (A2B + inverse BPC) den Schattenraum schließt.
-        // Perzeptuell/Sättigung übernehmen das Mapping im Profil; absolut darf
-        // keine Schwarzpunktkompensation stattfinden.
+        // Relative colorimetric: apply BPC before profile B2A so the
+        // round-trip (A2B + inverse BPC) closes in shadow space.
+        // Perceptual/saturation let the profile handle mapping; absolute must
+        // not use black point compensation.
         let xyz = if intent_idx == 1 {
             self.forward_bpc_xyz(xyz)
         } else {
@@ -340,9 +340,9 @@ impl TransformSet {
         (proof, cmyk)
     }
 
-    /// Schwarzpunktkompensation: bildet den Geräteschwarzpunkt auf PCS-Schwarz ab
-    /// und lässt Weiß unverändert. Ohne BPC würde der Roundtrip im Tiefschwarz
-    /// nicht schließen, weil moxcms für CMYK-Quellen keine automatische BPC anwendet.
+    /// Black point compensation: maps the device black point to PCS black
+    /// and leaves white unchanged. Without BPC the round-trip in deep blacks
+    /// would not close, because moxcms applies no automatic BPC for CMYK sources.
     #[inline]
     fn bpc_xyz(&self, xyz: [f32; 3]) -> [f32; 3] {
         let mut out = [0.0f32; 3];
@@ -362,14 +362,14 @@ impl TransformSet {
         xyz_d50_to_oklab(xyz)
     }
 
-    /// Batch: viele CMYK-Werte (flach, 4N) → OKLab (3N).
+    /// Batch: many CMYK values (flat, 4N) → OKLab (3N).
     pub fn cmyk_batch_to_oklab(&self, flat_cmyk: &[f32], dst: &mut [Oklab]) {
         debug_assert_eq!(flat_cmyk.len(), dst.len() * 4);
         let mut pp = vec![0.0f32; dst.len() * 3];
         self.transforms
             .cmyk_to_prophoto
             .transform(flat_cmyk, &mut pp)
-            .expect("CMYK → ProPhoto Batch-Transform fehlgeschlagen");
+            .expect("CMYK → ProPhoto batch transform failed");
         let d50 = D50;
         let bp = self.black_point_xyz;
         let scale = [
@@ -388,26 +388,26 @@ impl TransformSet {
         }
     }
 
-    /// Softproof-Farbe für CMYK-Tintenwerte in sRGB8.
+    /// Soft-proof color for CMYK ink values in sRGB8.
     pub fn proof_srgb8(&self, cmyk: [f32; 4]) -> [u8; 3] {
         oklab_to_srgb8(self.cmyk_to_oklab(cmyk))
     }
 }
 
-/// Kern-Ergebnis einer Pixelkonvertierung.
+/// Core result of a pixel conversion.
 #[derive(Clone, Copy, Debug)]
 pub struct ConversionCore {
-    /// Endgültige Tintenwerte C, M, Y, K in [0,1] inkl. Tinten-Slider und TAC-Limit.
+    /// Final ink values C, M, Y, K in [0,1] incl. ink sliders and TAC limit.
     pub cmyk: [f32; 4],
-    /// Angepasste Zielfarbe (nach Hue-Sliders, vor Gamut-Mapping).
+    /// Adjusted target color (after hue sliders, before gamut mapping).
     pub target_oklab: Oklab,
-    /// Tatsächlich zur Trennung verwendete Farbe (nach OKLCh Local-MINDE).
+    /// Color actually used for separation (after OKLCh Local-MINDE).
     pub target_sep_oklab: Oklab,
-    /// Ob OKLCh Local-MINDE die Chroma reduzieren musste.
+    /// Whether OKLCh Local-MINDE had to reduce chroma.
     pub mapped: bool,
 }
 
-/// Vollständiger Pixelbericht für Inspektor und Einzelabfragen.
+/// Full pixel report for the inspector and single-pixel queries.
 #[derive(Clone, Copy, Debug)]
 pub struct PixelReport {
     pub core: ConversionCore,
@@ -468,12 +468,12 @@ impl Converter {
         }
     }
 
-    /// CSS Color 4 Gamut Mapping (OKLCh Local-MINDE) gegen das ICC-Ausgabeprofil.
+    /// CSS Color 4 gamut mapping (OKLCh Local-MINDE) against the ICC output profile.
     ///
-    /// Die In-Gamut-Schwelle ist `max(JND, Fehler des Neutralpunkts + ε)`. Der
-    /// Neutralpunkt ist damit immer zulässig; dadurch bleibt die Abbildung auch in
-    /// tiefen, profilbedingt leicht fehlerbehafteten Schatten stetig (kein Sprung
-    /// auf reines K, wenn die Roundtrip-Genauigkeit nahe Schwarz nachlässt).
+    /// The in-gamut threshold is `max(JND, neutral point error + ε)`. The
+    /// neutral point is always accepted; this keeps the mapping continuous even in
+    /// deep shadows with profile-related slight errors (no jump
+    /// to pure K when round-trip accuracy drops near black).
     fn gamut_map_local_minde(
         &self,
         target: Oklab,
@@ -525,7 +525,7 @@ impl Converter {
         (best_target, best_cmyk, true)
     }
 
-    /// Farbmetrische GCR-Optimierung: K gemäß Kurve, CMY via Gauß-Newton gegen A2B.
+    /// Colorimetric GCR optimization: K per curve, CMY via Gauss-Newton against A2B.
     fn solve_gcr(&self, target: Oklab, cmyk0: [f32; 4]) -> [f32; 4] {
         let srgb = oklab_to_srgb(target);
         let max_rgb = srgb[0]
@@ -603,7 +603,7 @@ impl Converter {
         ]
     }
 
-    /// Löst CMY für festes K gegen das Profil-Vorwärtsmodell (OKLab-Fehler).
+    /// Solves CMY for fixed K against the profile forward model (OKLab error).
     fn solve_cmy_for_k(&self, target: Oklab, k: f32, init_cmy: [f32; 3]) -> ([f32; 4], f32) {
         let k = k.clamp(0.0, 1.0);
         let mut cmy = init_cmy.map(|v| v.clamp(0.0, 1.0));
@@ -616,7 +616,7 @@ impl Converter {
             let mut deltas = [eps; 3];
             for i in 0..3 {
                 let mut p = cmy;
-                // Am oberen Rand nach unten perturbieren, damit die Ableitung gültig bleibt.
+                // Perturb downward at the upper bound so the derivative remains valid.
                 let delta = if p[i] > 1.0 - eps { -eps } else { eps };
                 p[i] = (p[i] + delta).clamp(0.0, 1.0);
                 pert[i] = p;
@@ -654,7 +654,7 @@ impl Converter {
             }
             let e = [target.l - f[0].l, target.a - f[0].a, target.b - f[0].b];
             let mut d = solve_3x3(cols, e).unwrap_or_else(|| {
-                // Gradientenabstieg als robuste Rückfallebene
+                // Gradient descent as a robust fallback
                 let mut g = [0.0f32; 3];
                 for j in 0..3 {
                     g[j] = 0.6 * (cols[j][0] * e[0] + cols[j][1] * e[1] + cols[j][2] * e[2]);
@@ -700,7 +700,7 @@ impl Converter {
         (best_cmyk, best_err)
     }
 
-    /// Vollständiger Bericht inkl. Softproof und Delta-E.
+    /// Full report incl. soft proof and Delta-E.
     pub fn report(&self, source_rgb: [f32; 3]) -> PixelReport {
         let core = self.convert_cmyk(source_rgb);
         let proof_oklab = self.transforms.cmyk_to_oklab(core.cmyk);
@@ -716,7 +716,7 @@ impl Converter {
         }
     }
 
-    /// Konvertiert ein komplettes Bild (RGB8) parallel in CMYK-Floatwerte.
+    /// Converts a complete image (RGB8) in parallel to CMYK float values.
     pub fn convert_image_rgb8(&self, rgb8: &[[u8; 3]]) -> Vec<[f32; 4]> {
         use rayon::prelude::*;
         rgb8.par_iter()
@@ -731,7 +731,7 @@ impl Converter {
             .collect()
     }
 
-    /// Exakte Stichprobenanalyse (z. B. für CLI-Reports).
+    /// Exact sample analysis (e.g. for CLI reports).
     pub fn analyze_rgb8(&self, rgb8: &[[u8; 3]], max_samples: usize) -> crate::metrics::Stats {
         use rayon::prelude::*;
         let n = rgb8.len();
@@ -762,7 +762,7 @@ impl Converter {
     }
 }
 
-/// Gauß-Elimination für ein 3×3-System; `cols` sind die Spalten der Matrix.
+/// Gaussian elimination for a 3×3 system; `cols` are the matrix columns.
 fn solve_3x3(cols: [[f32; 3]; 3], e: [f32; 3]) -> Option<[f32; 3]> {
     let mut a = [
         [cols[0][0], cols[1][0], cols[2][0], e[0]],
@@ -797,20 +797,20 @@ fn solve_3x3(cols: [[f32; 3]; 3], e: [f32; 3]) -> Option<[f32; 3]> {
 }
 
 // ---------------------------------------------------------------------------
-// Klassische / profilfreie Trennverfahren (Benchmark und Vergleich)
+// Classic / profile-free separation methods (benchmark and comparison)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClassicMethod {
     /// C = 1-R, M = 1-G, Y = 1-B, K = 0.
     Naive,
-    /// Under Color Removal: K wird von CMY abgezogen, keine Renormierung.
+    /// Under Color Removal: K is subtracted from CMY, no renormalization.
     Ucr,
-    /// Idealisiertes GCR: K wird aus dem Grauanteil gebildet, CMY renormiert.
+    /// Idealized GCR: K is formed from the gray component, CMY renormalized.
     GcrIdeal,
 }
 
-/// Klassische Trennung auf Basis kodierter sRGB-Werte. Gibt ungeclampte CMYK [0,1] zurück.
+/// Classic separation based on encoded sRGB values. Returns unclamped CMYK [0,1].
 pub fn classic_separation(
     rgb: [f32; 3],
     method: ClassicMethod,
@@ -840,7 +840,7 @@ pub fn classic_separation(
     }
 }
 
-/// Hilfsfunktion: OKLab eines sRGB-Pixels (für Benchmark-Ziele).
+/// Helper: OKLab of an sRGB pixel (for benchmark targets).
 #[inline]
 pub fn srgb8_to_oklab(rgb: [u8; 3]) -> Oklab {
     crate::color::srgb_to_oklab([
@@ -928,14 +928,14 @@ mod tests {
             if r_minde.core.mapped {
                 mapped_count += 1;
             }
-            // Der Local-MINDE-Zielpunkt muss innerhalb der JND reproduziert werden.
+            // The Local-MINDE target must be reproduced within the JND.
             let residual = delta_e_ok(r_minde.proof_oklab, r_minde.core.target_sep_oklab);
             assert!(
                 residual <= LOCAL_MINDE_JND + 0.005,
                 "target={t:?} residual {residual} > JND (cmyk={:?})",
                 r_minde.core.cmyk
             );
-            // Farbton muss bei Local-MINDE nahezu erhalten bleiben (auch im Vergleich zu hartem Clipping).
+            // Hue must be largely preserved by Local-MINDE (also compared to hard clipping).
             let th = r_minde.core.target_sep_oklab.to_oklch().h;
             let ph = r_minde.proof_oklab.to_oklch().h;
             let dh = crate::color::hue_distance(th, ph);

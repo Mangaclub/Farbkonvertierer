@@ -1,4 +1,4 @@
-//! ICC-Profilverwaltung: gebündelte ECI-Druckprofile und eigene Profile.
+//! ICC profile management: bundled ECI printing profiles and custom profiles.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,21 +26,21 @@ pub const BUNDLED_OUTPUT_PROFILES: [BundledProfile; 3] = [
     BundledProfile {
         id: "pso-coated-v3",
         name: "PSO Coated v3 (FOGRA51)",
-        description: "ISO 12647-2:2013 · Premium gestrichenes Papier · TAC 300 %",
+        description: "ISO 12647-2:2013 · premium coated paper · TAC 300 %",
         default_tac: 300.0,
         bytes: PSO_COATED_V3,
     },
     BundledProfile {
         id: "pso-uncoated-v3",
         name: "PSO Uncoated v3 (FOGRA52)",
-        description: "ISO 12647-2:2013 · Naturpapier · TAC 300 %",
+        description: "ISO 12647-2:2013 · uncoated paper · TAC 300 %",
         default_tac: 300.0,
         bytes: PSO_UNCOATED_V3,
     },
     BundledProfile {
         id: "ecicmyk-v2",
         name: "eciCMYK v2 (FOGRA53/59)",
-        description: "Medienneutraler CMYK-Austauschfarbraum (FOGRA53/FOGRA59)",
+        description: "Media-neutral CMYK exchange space (FOGRA53/FOGRA59)",
         default_tac: 300.0,
         bytes: ECICMYK_V2,
     },
@@ -57,7 +57,7 @@ fn cache() -> &'static Mutex<HashMap<String, Arc<ColorProfile>>> {
 }
 
 pub fn parse_profile(bytes: &[u8]) -> Result<ColorProfile> {
-    ColorProfile::new_from_slice(bytes).context("ICC-Profil konnte nicht gelesen werden")
+    ColorProfile::new_from_slice(bytes).context("Could not read ICC profile")
 }
 
 fn load_cached(key: &str, bytes: &[u8]) -> Result<Arc<ColorProfile>> {
@@ -73,17 +73,17 @@ fn load_cached(key: &str, bytes: &[u8]) -> Result<Arc<ColorProfile>> {
 }
 
 pub fn load_bundled_output(id: &str) -> Result<Arc<ColorProfile>> {
-    let info = bundled_output(id).with_context(|| format!("Unbekanntes Ausgabeprofil '{id}'"))?;
+    let info = bundled_output(id).with_context(|| format!("Unknown output profile '{id}'"))?;
     load_cached(info.id, info.bytes)
 }
 
 pub fn load_output_from_path(path: &Path) -> Result<(Arc<ColorProfile>, Vec<u8>, String)> {
     let bytes = std::fs::read(path)
-        .with_context(|| format!("Profil '{}' konnte nicht gelesen werden", path.display()))?;
+        .with_context(|| format!("Could not read profile '{}'", path.display()))?;
     let key = format!("custom-out:{}:{}", path.display(), bytes.len());
     let profile = load_cached(&key, &bytes)?;
     validate_output(&profile)
-        .with_context(|| format!("'{}' ist kein CMYK-Ausgabeprofil", path.display()))?;
+        .with_context(|| format!("'{}' is not a CMYK output profile", path.display()))?;
     let label = profile_description(&profile);
     Ok((profile, bytes, label))
 }
@@ -91,7 +91,7 @@ pub fn load_output_from_path(path: &Path) -> Result<(Arc<ColorProfile>, Vec<u8>,
 pub fn validate_output(profile: &ColorProfile) -> Result<()> {
     if profile.color_space != DataColorSpace::Cmyk {
         bail!(
-            "Ausgabeprofil muss den Farbraum CMYK haben (gefunden: {:?})",
+            "Output profile must be in CMYK color space (found: {:?})",
             profile.color_space
         );
     }
@@ -99,7 +99,7 @@ pub fn validate_output(profile: &ColorProfile) -> Result<()> {
         && profile.lut_b_to_a_colorimetric.is_none()
         && profile.lut_b_to_a_saturation.is_none()
     {
-        bail!("Ausgabeprofil enthält keine B2A-LUT (PCS → CMYK)");
+        bail!("Output profile contains no B2A LUT (PCS → CMYK)");
     }
     Ok(())
 }
@@ -107,7 +107,7 @@ pub fn validate_output(profile: &ColorProfile) -> Result<()> {
 pub fn validate_input(profile: &ColorProfile) -> Result<()> {
     if profile.color_space != DataColorSpace::Rgb {
         bail!(
-            "Eingabeprofil muss den Farbraum RGB haben (gefunden: {:?}). Graustufen werden über sRGB eingelesen.",
+            "Input profile must be in RGB color space (found: {:?}). Grayscale images are read via sRGB.",
             profile.color_space
         );
     }
@@ -154,13 +154,13 @@ pub fn profile_description(profile: &ColorProfile) -> String {
         .trim()
         .to_string();
     if cleaned.is_empty() {
-        "Unbenanntes ICC-Profil".to_string()
+        "Unnamed ICC profile".to_string()
     } else {
         cleaned
     }
 }
 
-/// Erkennt gängige RGB-Profilnamen, damit die exakte Matrix/TRC-Pipeline genutzt werden kann.
+/// Detects common RGB profile names so the exact matrix/TRC pipeline can be used.
 pub fn detect_builtin(description: &str) -> Option<BuiltinRgbSpace> {
     let d = description.to_ascii_lowercase();
     if d.contains("srgb") || d.contains("iec61966") || d.contains("iec 61966") {
@@ -192,7 +192,7 @@ pub struct InputProfileSpec {
     pub label: String,
     pub description: String,
     pub kind: InputProfileKind,
-    /// Für eingebettete ICC-Profile: erkannte Standardprimaries für die exakte Pipeline.
+    /// For embedded ICC profiles: detected standard primaries for the exact pipeline.
     pub detected_builtin: Option<BuiltinRgbSpace>,
 }
 
@@ -200,7 +200,7 @@ impl InputProfileSpec {
     pub fn builtin(space: BuiltinRgbSpace) -> Self {
         Self {
             label: space.label().to_string(),
-            description: format!("Eingebauter Farbraum · {}", space.oklch_name()),
+            description: format!("Built-in color space · {}", space.oklch_name()),
             kind: InputProfileKind::Builtin(space),
             detected_builtin: Some(space),
         }

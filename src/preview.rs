@@ -1,4 +1,4 @@
-//! Schnelle Vorschau-Renderung: CMYK- und Ziel-LUT, Batch-Softproof, Kennzahlen.
+//! Fast preview rendering: CMYK and target LUT, batch soft proof, metrics.
 
 use std::time::Instant;
 
@@ -10,36 +10,74 @@ use crate::image_io::PreviewBase;
 use crate::lut::{CmykLut, FloatLut3};
 use crate::metrics::{JND_OK, Stats, StatsAccumulator};
 
-/// Standardauflösung der CMYK-Vorschau-LUT (65³ = 274.625 Knoten, 2,1 MiB).
+/// Default resolution of the CMYK preview LUT (65³ = 274,625 nodes, 2.1 MiB).
 pub const PREVIEW_LUT_RES: usize = 65;
-/// Auflösung der Ziel-OKLab-LUT (glatte Funktion, 33³ genügt).
+/// Resolution of the target OKLab LUT (smooth function, 33³ is sufficient).
 pub const TARGET_LUT_RES: usize = 33;
+
+/// Reusable preview LUTs. Built once per settings snapshot and
+/// used for both the full-frame preview and detail rendering while zooming.
+pub struct PreviewLuts {
+    cmyk: CmykLut,
+    target: FloatLut3,
+    resolution: usize,
+}
+
+impl PreviewLuts {
+    pub fn build(converter: &Converter, sample_pixels: usize) -> Self {
+        let resolution = if sample_pixels < 20_000 {
+            33
+        } else {
+            PREVIEW_LUT_RES
+        };
+        let cmyk = CmykLut::build(resolution, |r, g, b| converter.convert_cmyk([r, g, b]).cmyk);
+        let target = FloatLut3::build(TARGET_LUT_RES, |r, g, b| {
+            let t = converter.adjusted_target([r, g, b]);
+            [t.l, t.a, t.b]
+        });
+        Self {
+            cmyk,
+            target,
+            resolution,
+        }
+    }
+
+    pub fn resolution(&self) -> usize {
+        self.resolution
+    }
+}
 
 pub struct PreviewRender {
     pub width: usize,
     pub height: usize,
-    /// Softproof in sRGB8 (3 Bytes/Pixel).
+    /// Soft proof in sRGB8 (3 bytes/pixel).
     pub proof_rgb: Vec<u8>,
-    /// CMYK8-Werte für Kanalansichten und Inspektor (0..255 = 0..100 %).
+    /// CMYK8 values for plate views and inspector (0..255 = 0..100 %).
     pub cmyk8: Vec<[u8; 4]>,
-    /// 255, wo die Druckabweichung ΔEOK > JND ist (Gamut-Warnung).
+    /// 255 where print deviation ΔEOK > JND (gamut warning).
     pub gamut_mask: Vec<u8>,
-    /// Gesamtfarbauftrag, normiert auf 0..255 ≙ 0..300 %.
+    /// Total area coverage, normalized to 0..255 ≙ 0..300 %.
     pub tac8: Vec<u8>,
     pub stats: Stats,
     pub lut_resolution: usize,
 }
 
 pub fn render_preview(converter: &Converter, base: &PreviewBase) -> PreviewRender {
+    let luts = PreviewLuts::build(converter, base.rgb8.len());
+    render_preview_with_luts(converter, &luts, base)
+}
+
+/// Renders a preview using already-built LUTs (e.g. for detail crops).
+pub fn render_preview_with_luts(
+    converter: &Converter,
+    luts: &PreviewLuts,
+    base: &PreviewBase,
+) -> PreviewRender {
     let t0 = Instant::now();
     let n = base.rgb8.len();
-    let lut_res = if n < 20_000 { 33 } else { PREVIEW_LUT_RES };
-
-    let cmyk_lut = CmykLut::build(lut_res, |r, g, b| converter.convert_cmyk([r, g, b]).cmyk);
-    let target_lut = FloatLut3::build(TARGET_LUT_RES, |r, g, b| {
-        let t = converter.adjusted_target([r, g, b]);
-        [t.l, t.a, t.b]
-    });
+    let lut_res = luts.resolution;
+    let cmyk_lut = &luts.cmyk;
+    let target_lut = &luts.target;
 
     let mut cmyk_flat = vec![0.0f32; n * 4];
     let mut cmyk8 = vec![[0u8; 4]; n];

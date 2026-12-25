@@ -1,6 +1,8 @@
 # Forschung & Methodik: farbtreue RGB→CMYK-Konvertierung
 
-Stand: Dezember 2026 · Bezug: Farbkonvertierer 0.1 (Rust)
+Stand: Dezember 2026 · Bezug: Farbkonvertierer 0.2 (Rust)
+
+*Englische Fassung: [research.md](research.md).*
 
 ## 1. Warum es keine „eine“ RGB→CMYK-Formel gibt
 
@@ -166,7 +168,7 @@ deshalb in **OKLCh** mit
 
 Beispiel: Eine Verschiebung des Blau-Bandes um +19° verändert das mittlere OKLCh-Hue
 der blauen Pixel um +19°, während Rot/Grün unberührt bleiben (Unit-Test
-`hue_slider_changes_blue_more_than_red`). Die Slider-Wirkung wird vor dem
+`blue_hue_slider_only_moves_blue_band`). Die Slider-Wirkung wird vor dem
 Gamut-Mapping angewandt; die Farbtreue-Kennzahlen beziehen sich auf die angepasste
 Zielfarbe.
 
@@ -198,6 +200,58 @@ Schwarzaufbaus über A2B) und wendet BPC symmetrisch an:
 
 Damit schließt der Roundtrip im Schattenraum, die Grauachse bleibt stabil und
 Local-MINDE springt nicht mehr auf reines K.
+
+### 2.7 Zoom & Pan für große Bilder: bedarfsgesteuertes Detail-Rendering
+
+Große Bilder lassen sich nicht bei jeder Sliderbewegung in voller Auflösung
+rendern, ohne die Interaktivität zu verlieren. Der Viewer kombiniert daher zwei
+Ebenen:
+
+1. **Fit-Vorschau:** Das Quellbild wird einmalig (Lanczos3) auf eine Vorschaubasis
+   mit maximal 1100 px Kantenlänge herunterskaliert (`make_preview_base`). Die
+   65³-CMYK-LUT und die 33³-Ziel-LUT werden pro Einstellungssatz einmal gebaut und
+   in `PreviewLuts` gecacht; der Vollbild-Render nutzt diese LUTs und dauert bei
+   0,76 Mio. Pixeln etwa 85 ms (ICC-Engine).
+2. **Detail-Overlay:** Der Ansichtszustand besteht aus einem Zoomfaktor relativ zur
+   Fit-Ansicht und einem normalisierten Bildmittelpunkt. Zoom und Mittelpunkt werden
+   so geklemmt, dass das Bild die Canvas auf Achsen, die größer als der Viewport
+   sind, stets ausfüllt; Mausrad-Zoom hält den Bildpunkt unter dem Cursor fest
+   (`anchored_zoom_center`). Sobald die Vorschaubasis über ihre native Auflösung
+   hinaus gestreckt würde (und die Quelle mehr Pixel als die Vorschaubasis hat),
+   wird der sichtbare Bildbereich aus der vollauflösenden Quelle gerendert:
+   * das sichtbare Rechteck wird in normalisierte Bildkoordinaten und dann in
+     ganzzahlige Quellpixelgrenzen umgerechnet,
+   * die Zieltexturgröße folgt der physischen Anzeigegröße des Ausschnitts,
+     begrenzt auf 1600 px pro Achse und auf die Ausschnittsgröße selbst,
+   * `resample_region` extrahiert den Ausschnitt mit parallelem Box-Flächenfilter
+     direkt aus dem 16-Bit-Quellpuffer (keine vollauflösende Zwischenallokation).
+     Ganzzahlige Partitionsgrenzen garantieren lückenlose Abdeckung; bei 1:1 ist
+     die Abbildung eine exakte Kopie,
+   * der Ausschnitt wird mit denselben gecachten LUTs konvertiert
+     (`render_preview_with_luts`); Proof-, Original- und Zusatztexturen
+     (Platten/Gamut/TAC) entstehen für den Ausschnitt,
+   * die Detailtextur wird an ihrer exakten normalisierten Region als Overlay
+     gezeichnet und bleibt beim Schwenken deckungsgleich; im Split-View wird sie
+     korrekt komponiert (Proof vollständig, Original links geclippt),
+   * das Rendern ist entprellt: sofort nach ~80 ms Ruhe, beim Ziehen auf ~300 ms
+     gedrosselt. Während der Interaktion bleibt die Basistextur sichtbar; veraltete
+     Detailtexturen sind geometrisch korrekt und werden ersetzt, sobald die neue
+     fertig ist.
+3. **Koordinaten und Inspektor:** Die Zeiger-zu-Pixel-Abbildung nutzt stets das
+   volle Bildrechteck, transformiert mit demselben Zoom-/Mittelpunktzustand –
+   unabhängig davon, welche Textur gerade angezeigt wird. Der Inspektor liefert
+   daher auch beim Zoomen und Schwenken exakte Quell- und CMYK-Werte in
+   Vollauflösung.
+
+**Gemessene Resampling-Kosten** (Release-Build, Entwicklungsrechner,
+8000 × 6000 RGB16-Quelle, Ausgabe 1122 × 842): 12 ms für die gesamte Bildregion;
+ein 5400 × 4050-Ausschnitt braucht 3,9 ms, ein 2200 × 1650-Ausschnitt 1,1 ms. Die
+Pixelkonvertierung des Details liegt in derselben Größenordnung wie ein
+Vollbild-Render (~0,9 Mio. Pixel mit gecachten LUTs).
+
+**Tests:** `resample_region_identity_and_area_average` prüft exakte 1:1-Kopien,
+Flächenmittelung und Klemmung; `zoom_center_is_clamped_to_image_bounds` und
+`anchored_zoom_keeps_pointer_target_fixed` prüfen die Ansichtstransformation.
 
 ## 3. Grenzen und Ausblick
 

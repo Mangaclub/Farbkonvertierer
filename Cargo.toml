@@ -1,8 +1,8 @@
 [package]
 name = "farbkonvertierer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "ICC-farbtreuer RGB-nach-CMYK-Konverter mit OKLCh-Gamut-Mapping, 3D-LUT und selektiven Farb-Sliders"
+description = "ICC color-faithful RGB to CMYK converter with OKLCh gamut mapping, 3D LUT and selective color sliders"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/Mangaclub/Farbkonvertierer"

@@ -1,4 +1,4 @@
-//! Reproduzierbarer Methodenvergleich auf einem sRGB-Farbwürfel.
+//! Reproducible method comparison on an sRGB color cube.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,7 +17,7 @@ use crate::settings::{Engine, GamutMapping, Intent, Settings};
 pub struct BenchmarkRow {
     pub method: String,
     pub stats: Stats,
-    /// Mittlere Hue-Verschiebung (Grad) für Farben mit Ziel-Chroma > 0,03.
+    /// Mean hue shift (degrees) for colors with target chroma > 0.03.
     pub mean_hue_shift_deg: f32,
     pub p95_hue_shift_deg: f32,
     pub max_hue_shift_deg: f32,
@@ -159,25 +159,25 @@ pub fn run_benchmark(profile_id: &str) -> Result<BenchmarkReport> {
     s.gamut = GamutMapping::Profile;
     let conv_clip = Converter::new(ts.clone(), s.clone());
     methods.push(evaluate(
-        "Klassisch: Naive CMY (K = 0)",
+        "Classic: naive CMY (K = 0)",
         &conv_clip,
         &grid,
         Some(ClassicMethod::Naive),
     ));
     methods.push(evaluate(
-        "Klassisch: UCR",
+        "Classic: UCR",
         &conv_clip,
         &grid,
         Some(ClassicMethod::Ucr),
     ));
     methods.push(evaluate(
-        "Klassisch: GCR idealisiert",
+        "Classic: GCR idealized",
         &conv_clip,
         &grid,
         Some(ClassicMethod::GcrIdeal),
     ));
     methods.push(evaluate(
-        "ICC relativ + BPC + Clipping",
+        "ICC relative + BPC + clipping",
         &conv_clip,
         &grid,
         None,
@@ -189,7 +189,7 @@ pub fn run_benchmark(profile_id: &str) -> Result<BenchmarkReport> {
     s.intent = Intent::Perceptual;
     let conv_perc = Converter::new(ts.clone(), s);
     methods.push(evaluate(
-        "ICC perzeptuell (Profil-Intent)",
+        "ICC perceptual (profile intent)",
         &conv_perc,
         &grid,
         None,
@@ -200,7 +200,7 @@ pub fn run_benchmark(profile_id: &str) -> Result<BenchmarkReport> {
     s.gamut = GamutMapping::OklchLocalMinde;
     let conv_minde = Converter::new(ts.clone(), s);
     methods.push(evaluate(
-        "ICC relativ + BPC + OKLCh Local-MINDE",
+        "ICC relative + BPC + OKLCh Local-MINDE",
         &conv_minde,
         &grid,
         None,
@@ -211,7 +211,7 @@ pub fn run_benchmark(profile_id: &str) -> Result<BenchmarkReport> {
     s.engine = Engine::GcrOptimized;
     let conv_gcr = Converter::new(ts.clone(), s);
     methods.push(evaluate(
-        "GCR-optimiert (A2B-Löser) + Local-MINDE",
+        "GCR-optimized (A2B solver) + Local-MINDE",
         &conv_gcr,
         &grid,
         None,

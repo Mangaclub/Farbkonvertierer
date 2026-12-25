@@ -1,8 +1,8 @@
-//! Minimaler TIFF-6.0-Writer für CMYK (8/16 Bit, unkomprimiert) mit eingebettetem ICC-Profil.
+//! Minimal TIFF 6.0 writer for CMYK (8/16-bit, uncompressed) with embedded ICC profile.
 //!
-//! Geschrieben wird ein klassisches TIFF (Little Endian, ein Strip, chunky CMYK,
-//! PhotometricInterpretation = 5, InkSet = 1). Die Tintenwerte sind 0 = keine Farbe,
-//! Maximum = volle Deckung.
+//! Writes a classic TIFF (little endian, one strip, chunky CMYK,
+//! PhotometricInterpretation = 5, InkSet = 1). Ink values: 0 = no ink,
+//! maximum = full coverage.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -97,19 +97,19 @@ fn write_tiff_payload(
     dpi: f32,
 ) -> Result<()> {
     if width == 0 || height == 0 {
-        bail!("Bildabmessungen müssen größer als 0 sein");
+        bail!("Image dimensions must be greater than 0");
     }
     let bytes_per_sample = (bits / 8) as usize;
     let expected = width as usize * height as usize * 4 * bytes_per_sample;
     if pixel_bytes.len() != expected {
         bail!(
-            "Pixelpuffer hat {} Bytes, erwartet werden {} Bytes",
+            "Pixel buffer has {} bytes, expected {} bytes",
             pixel_bytes.len(),
             expected
         );
     }
     if expected > u32::MAX as usize {
-        bail!("Bild ist für klassisches TIFF zu groß (> 4 GiB)");
+        bail!("Image is too large for classic TIFF (> 4 GiB)");
     }
 
     let mut entries = vec![
@@ -138,7 +138,7 @@ fn write_tiff_payload(
     let ifd_size = 2 + 12 * entry_count + 4;
     let data_base = 8 + ifd_size;
 
-    // Offsets für alle außerhalb der IFD liegenden Daten berechnen.
+    // Compute offsets for all data stored outside the IFD.
     entries.sort_by_key(|e| e.tag);
     let mut extra: Vec<u8> = Vec::new();
     let mut resolved: Vec<(u16, u16, u32, [u8; 4])> = Vec::with_capacity(entry_count);
@@ -151,7 +151,7 @@ fn write_tiff_payload(
             align4(&mut extra);
             let offset = data_base + extra.len();
             if offset > u32::MAX as usize {
-                bail!("TIFF-Metadaten überschreiten 4 GiB");
+                bail!("TIFF metadata exceeds 4 GiB");
             }
             extra.extend_from_slice(&e.data);
             resolved.push((e.tag, e.typ, e.count, (offset as u32).to_le_bytes()));
@@ -160,14 +160,14 @@ fn write_tiff_payload(
     align4(&mut extra);
     let pixel_offset = data_base + extra.len();
     if pixel_offset + expected > u32::MAX as usize {
-        bail!("TIFF überschreitet die 4-GiB-Grenze");
+        bail!("TIFF exceeds the 4 GiB limit");
     }
     resolved.push((273, TYPE_LONG, 1, (pixel_offset as u32).to_le_bytes()));
     resolved.push((279, TYPE_LONG, 1, (expected as u32).to_le_bytes()));
     resolved.sort_by_key(|e| e.0);
 
     let file = File::create(path)
-        .with_context(|| format!("TIFF '{}' konnte nicht angelegt werden", path.display()))?;
+        .with_context(|| format!("Could not create TIFF '{}'", path.display()))?;
     let mut w = BufWriter::new(file);
     w.write_all(b"II")?;
     w.write_all(&42u16.to_le_bytes())?;
@@ -196,7 +196,7 @@ pub fn write_cmyk_tiff_u8(
     dpi: f32,
 ) -> Result<()> {
     if pixels.len() != width as usize * height as usize {
-        bail!("Pixelanzahl passt nicht zu den Abmessungen");
+        bail!("Pixel count does not match dimensions");
     }
     let flat: Vec<u8> = pixels.iter().flat_map(|p| *p).collect();
     write_tiff_payload(
@@ -207,7 +207,7 @@ pub fn write_cmyk_tiff_u8(
         &flat,
         icc,
         description,
-        "Farbkonvertierer 0.1 (Rust)",
+        "Farbkonvertierer 0.2 (Rust)",
         dpi,
     )
 }
@@ -222,7 +222,7 @@ pub fn write_cmyk_tiff_u16(
     dpi: f32,
 ) -> Result<()> {
     if pixels.len() != width as usize * height as usize {
-        bail!("Pixelanzahl passt nicht zu den Abmessungen");
+        bail!("Pixel count does not match dimensions");
     }
     let mut flat = Vec::with_capacity(pixels.len() * 8);
     for p in pixels {
@@ -238,12 +238,12 @@ pub fn write_cmyk_tiff_u16(
         &flat,
         icc,
         description,
-        "Farbkonvertierer 0.1 (Rust)",
+        "Farbkonvertierer 0.2 (Rust)",
         dpi,
     )
 }
 
-/// Kleiner Parser für Tests und Validierung (liefert Tag → (Typ, Count, Wert/Offset)).
+/// Small parser for tests and validation (returns tag → (type, count, value/offset)).
 #[cfg(test)]
 pub(crate) fn read_ifd_entries(bytes: &[u8]) -> Vec<(u16, u16, u32, [u8; 4])> {
     assert_eq!(&bytes[0..2], b"II");

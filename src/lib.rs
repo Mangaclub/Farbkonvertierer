@@ -1,8 +1,8 @@
-//! Farbkonvertierer – farbtreue RGB→CMYK-Konvertierung mit ICC-Profilen,
-//! OKLab/OKLCh-Gamut-Mapping, farbmetrischer GCR-Optimierung und 3D-LUT.
+//! Farbkonvertierer – color-faithful RGB → CMYK conversion with ICC profiles,
+//! OKLab/OKLCh gamut mapping, colorimetric GCR optimization and a 3D LUT.
 
-// Bewusste Stilentscheidungen: Matrixkonstanten in f32-Präzision, gut lesbare
-// Settings-Initialisierung in Tests/Benchmarks, Indexschleifen in Farbmathematik.
+// Deliberate style choices: matrix constants in f32 precision, readable
+// settings initialization in tests/benchmarks, indexed loops in color math.
 #![allow(
     clippy::excessive_precision,
     clippy::field_reassign_with_default,

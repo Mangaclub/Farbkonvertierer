@@ -1,4 +1,4 @@
-//! Konvertierungs-Einstellungen, Presets und Slider-Logik.
+//! Conversion settings, presets and slider logic.
 
 use std::path::Path;
 
@@ -16,11 +16,11 @@ use crate::color::{Oklab, Oklch, band_weight, smoothstep};
 #[serde(rename_all = "kebab-case")]
 #[value(rename_all = "kebab-case")]
 pub enum Engine {
-    /// Farbmetrische Trennung über das ICC-Ausgabeprofil (B2A/A2B).
+    /// Colorimetric separation through the ICC output profile (B2A/A2B).
     #[default]
     Icc,
-    /// Farbmetrische GCR-Optimierung: K wird vorgegeben, CMY wird gegen das
-    /// ICC-Vorwärtsmodell (CMYK → PCS) gelöst.
+    /// Colorimetric GCR optimization: K is prescribed and CMY is solved against
+    /// the ICC forward model (CMYK → PCS).
     #[value(alias = "gcr")]
     GcrOptimized,
 }
@@ -28,25 +28,25 @@ pub enum Engine {
 impl Engine {
     pub fn label(self) -> &'static str {
         match self {
-            Engine::Icc => "ICC-Profil (farbmetrisch)",
-            Engine::GcrOptimized => "GCR-Optimierung (ICC-Vorwärtsmodell)",
+            Engine::Icc => "ICC profile (colorimetric)",
+            Engine::GcrOptimized => "GCR optimization (ICC forward model)",
         }
     }
 
     pub fn short(self) -> &'static str {
         match self {
             Engine::Icc => "ICC",
-            Engine::GcrOptimized => "GCR-Optimiert",
+            Engine::GcrOptimized => "GCR-optimized",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
             Engine::Icc => {
-                "Nutzt die B2A-Tabellen des CMYK-Profils mit Rendering-Intent, BPC und optionalem OKLCh-Gamut-Mapping."
+                "Uses the CMYK profile's B2A tables with rendering intent, BPC and optional OKLCh gamut mapping."
             }
             Engine::GcrOptimized => {
-                "Vorgabe eines Schwarzaufbaus (GCR) und farbmetrische Lösung der CMY-Werte über die A2B-Tabellen des Profils. Immer relativ farbmetrisch + OKLCh Local-MINDE."
+                "Prescribes a black generation (GCR) curve and solves CMY colorimetrically against the profile's A2B tables. Always relative colorimetric + OKLCh Local-MINDE."
             }
         }
     }
@@ -69,35 +69,35 @@ pub enum Intent {
 impl Intent {
     pub fn label(self) -> &'static str {
         match self {
-            Intent::Perceptual => "Perzeptuell",
-            Intent::RelativeColorimetric => "Relativ farbmetrisch",
-            Intent::Saturation => "Sättigung",
-            Intent::AbsoluteColorimetric => "Absolut farbmetrisch",
+            Intent::Perceptual => "Perceptual",
+            Intent::RelativeColorimetric => "Relative colorimetric",
+            Intent::Saturation => "Saturation",
+            Intent::AbsoluteColorimetric => "Absolute colorimetric",
         }
     }
 
     pub fn short(self) -> &'static str {
         match self {
-            Intent::Perceptual => "perzeptuell",
-            Intent::RelativeColorimetric => "relativ",
-            Intent::Saturation => "sättigung",
-            Intent::AbsoluteColorimetric => "absolut",
+            Intent::Perceptual => "perceptual",
+            Intent::RelativeColorimetric => "relative",
+            Intent::Saturation => "saturation",
+            Intent::AbsoluteColorimetric => "absolute",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
             Intent::Perceptual => {
-                "Der Intent des Profils übernimmt das Gamut-Mapping; alle Farben werden in den druckbaren Bereich abgebildet."
+                "The profile's rendering intent handles gamut mapping; all colors are mapped into the printable range."
             }
             Intent::RelativeColorimetric => {
-                "Farben innerhalb des Gamuts bleiben exakt; Medienweiß wird auf Papierweiß abgebildet. Ideal mit OKLCh Local-MINDE."
+                "Colors inside the gamut stay exact; media white is mapped to paper white. Ideal with OKLCh Local-MINDE."
             }
             Intent::Saturation => {
-                "Erhält Sättigung statt Farbton; für Geschäftsgrafiken, nicht für Fotofarbtreue."
+                "Preserves saturation instead of hue; suited to business graphics, not photographic color fidelity."
             }
             Intent::AbsoluteColorimetric => {
-                "Simuliert das Papierweiß mit; für Proof-Anwendungen, bei denen das Medium Teil der Farbe ist."
+                "Simulates paper white; for proofing applications where the medium is part of the color."
             }
         }
     }
@@ -125,28 +125,28 @@ impl Intent {
 #[serde(rename_all = "kebab-case")]
 #[value(rename_all = "kebab-case")]
 pub enum GamutMapping {
-    /// Kein eigenes Gamut-Mapping: der gewählte ICC-Intent entscheidet.
+    /// No dedicated gamut mapping: the selected ICC intent decides.
     Profile,
-    /// CSS Color 4 Gamut Mapping in OKLCh (Local-MINDE, JND = 0.02).
+    /// CSS Color 4 gamut mapping in OKLCh (Local-MINDE, JND = 0.02).
     #[default]
     #[value(name = "oklch", alias = "oklch-local-minde")]
     OklchLocalMinde,
-    /// Direktes Abschneiden (klassisches Clipping).
+    /// Direct clipping (classic hard clip).
     Clip,
 }
 
 impl GamutMapping {
     pub fn label(self) -> &'static str {
         match self {
-            GamutMapping::Profile => "Profil-Intent",
+            GamutMapping::Profile => "Profile intent",
             GamutMapping::OklchLocalMinde => "OKLCh Local-MINDE",
-            GamutMapping::Clip => "Hartes Clipping",
+            GamutMapping::Clip => "Hard clipping",
         }
     }
 
     pub fn short(self) -> &'static str {
         match self {
-            GamutMapping::Profile => "profil",
+            GamutMapping::Profile => "profile",
             GamutMapping::OklchLocalMinde => "oklch",
             GamutMapping::Clip => "clip",
         }
@@ -155,13 +155,13 @@ impl GamutMapping {
     pub fn description(self) -> &'static str {
         match self {
             GamutMapping::Profile => {
-                "Überlässt das Gamut-Mapping vollständig dem ICC-Profil bzw. Rendering-Intent."
+                "Leaves gamut mapping entirely to the ICC profile / rendering intent."
             }
             GamutMapping::OklchLocalMinde => {
-                "Aktueller CSS Color 4 Algorithmus: Chroma wird in OKLCh binär reduziert, bis die Profil-Rückabbildung innerhalb der JND (ΔEOK ≤ 0,02) liegt. Farbton und Helligkeit bleiben erhalten."
+                "Current CSS Color 4 algorithm: chroma is reduced in OKLCh by bisection until the profile round-trip lies within the JND (ΔEOK ≤ 0.02). Hue and lightness are preserved."
             }
             GamutMapping::Clip => {
-                "Schneidet Farben außerhalb des Druckgamuts hart ab – kann Farbtonverschiebungen und Banding erzeugen."
+                "Hard-clips colors outside the print gamut – may cause hue shifts and banding."
             }
         }
     }
@@ -179,11 +179,11 @@ pub struct HueBandDef {
     pub swatch: [u8; 3],
 }
 
-/// Bandzentren in OKLCh-Hue (Grad). Die Werte entsprechen den sRGB-Primären/Sekundären.
+/// Band centers in OKLCh hue (degrees). Values correspond to sRGB primaries/secondaries.
 pub const HUE_BANDS: [HueBandDef; 7] = [
     HueBandDef {
         key: "red",
-        name: "Rot",
+        name: "Red",
         center: 29.23,
         swatch: [232, 62, 62],
     },
@@ -195,13 +195,13 @@ pub const HUE_BANDS: [HueBandDef; 7] = [
     },
     HueBandDef {
         key: "yellow",
-        name: "Gelb",
+        name: "Yellow",
         center: 109.77,
         swatch: [240, 214, 64],
     },
     HueBandDef {
         key: "green",
-        name: "Grün",
+        name: "Green",
         center: 142.50,
         swatch: [64, 190, 88],
     },
@@ -213,13 +213,13 @@ pub const HUE_BANDS: [HueBandDef; 7] = [
     },
     HueBandDef {
         key: "blue",
-        name: "Blau",
+        name: "Blue",
         center: 264.05,
         swatch: [55, 100, 240],
     },
     HueBandDef {
         key: "violet",
-        name: "Violett",
+        name: "Violet",
         center: 328.36,
         swatch: [165, 74, 222],
     },
@@ -239,7 +239,7 @@ pub fn hue_band_index(key: &str) -> Option<usize> {
 pub struct BandAdjust {
     /// Farbtonverschiebung in Grad (-45..+45)
     pub hue: f32,
-    /// Sättigungs-/Chroma-Faktor (-1..+1; UI zeigt %)
+    /// Saturation/chroma factor (-1..+1; UI shows %)
     pub chroma: f32,
     /// Helligkeitsverschiebung in OKLab-L (-0.25..+0.25)
     pub lightness: f32,
@@ -256,13 +256,13 @@ impl BandAdjust {
 pub struct HueSettings {
     /// Globale Farbtondrehung in Grad (-30..+30)
     pub global_hue: f32,
-    /// Globale Chroma-Änderung (-1..+1)
+    /// Global chroma change (-1..+1)
     pub global_chroma: f32,
-    /// Globale Helligkeitsänderung in OKLab-L (-0.25..+0.25)
+    /// Global lightness change in OKLab L (-0.25..+0.25)
     pub global_lightness: f32,
-    /// Breite des festen Kerns eines Hue-Bandes in Grad (10..80)
+    /// Width of the fixed core of a hue band in degrees (10..80)
     pub band_width: f32,
-    /// Weicher Auslauf des Bandes in Grad (5..90)
+    /// Soft feather of the band in degrees (5..90)
     pub band_feather: f32,
     pub bands: [BandAdjust; 7],
 }
@@ -386,11 +386,11 @@ impl InkSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GcrSettings {
-    /// Stärke der Schwarzzerlegung (0..1)
+    /// Strength of black generation (0..1)
     pub strength: f32,
-    /// Schwarzstart: ab welchem Grauanteil K einsetzt (0..0.5)
+    /// Black start: gray component at which K begins (0..0.5)
     pub black_start: f32,
-    /// Breite des Übergangs bis zum vollen Schwarzaufbau (0.1..0.9)
+    /// Width of the transition to full black build (0.1..0.9)
     pub black_width: f32,
 }
 
@@ -405,7 +405,7 @@ impl Default for GcrSettings {
 }
 
 impl GcrSettings {
-    /// Ziel-K für einen Grauanteil g = 1 - max(R,G,B) in kodiertem sRGB.
+    /// Target K for a gray component g = 1 - max(R,G,B) in encoded sRGB.
     pub fn target_k(&self, gray: f32) -> f32 {
         let g = gray.clamp(0.0, 1.0);
         let start = self.black_start.clamp(0.0, 0.75);
@@ -502,25 +502,21 @@ impl Settings {
 
     pub fn load_preset(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
-            .with_context(|| format!("Preset '{}' konnte nicht gelesen werden", path.display()))?;
+            .with_context(|| format!("Could not read preset '{}'", path.display()))?;
         let mut settings: Settings = serde_json::from_str(&text)
-            .with_context(|| format!("Preset '{}' ist kein gültiges JSON", path.display()))?;
+            .with_context(|| format!("Preset '{}' is not valid JSON", path.display()))?;
         settings.normalize();
         Ok(settings)
     }
 
     pub fn save_preset(&self, path: &Path) -> Result<()> {
         let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(path, text).with_context(|| {
-            format!(
-                "Preset '{}' konnte nicht geschrieben werden",
-                path.display()
-            )
-        })?;
+        std::fs::write(path, text)
+            .with_context(|| format!("Could not write preset '{}'", path.display()))?;
         Ok(())
     }
 
-    /// Kurzbeschreibung für TIFF-Tags und Reports.
+    /// Short description for TIFF tags and reports.
     pub fn summary(&self) -> String {
         let mut parts = vec![
             format!("engine={}", self.engine.short()),

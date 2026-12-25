@@ -1,11 +1,11 @@
-//! Farbmathematik: RGB/XYZ/CIELAB/OKLab/OKLCh, Delta-E und hue-selektive Masken.
+//! Color math: RGB/XYZ/CIELAB/OKLab/OKLCh, Delta-E and hue-selective masks.
 //!
-//! Alle RGB-Arbeitsräume werden mit exakten Primärmatrizen und Transferfunktionen
-//! verarbeitet, damit die Pipeline ohne zusätzliche LUT-Interpolation arbeitet.
+//! All RGB working spaces are processed with exact primary matrices and transfer functions
+//! so the pipeline works without additional LUT interpolation.
 
-/// ICC-PCS-Weißpunkt D50 (abgeleitet aus x=0,34567, y=0,35850).
+/// ICC PCS white point D50 (derived from x=0.34567, y=0.35850).
 pub const D50: [f32; 3] = [0.9642957, 1.0, 0.8251046];
-/// D65-Weißpunkt (abgeleitet aus x=0,31272, y=0,32903).
+/// D65 white point (derived from x=0.31272, y=0.32903).
 pub const D65: [f32; 3] = [0.9504559, 1.0, 1.0890578];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -89,7 +89,7 @@ pub fn srgb_to_linear(v: f32) -> f32 {
     sign * out
 }
 
-/// sRGB OETF (linear -> encoded). Werte außerhalb [0,1] werden vorzeichenerhaltend behandelt.
+/// sRGB OETF (linear -> encoded). Values outside [0,1] are handled sign-preservingly.
 #[inline]
 pub fn linear_to_srgb(v: f32) -> f32 {
     let sign = v.signum();
@@ -102,7 +102,7 @@ pub fn linear_to_srgb(v: f32) -> f32 {
     sign * out
 }
 
-/// ProPhoto/ROMM RGB reine Gamma-1.8-Kodierung (wie im moxcms-Profil).
+/// ProPhoto/ROMM RGB pure gamma 1.8 encoding (as in the moxcms profile).
 #[inline]
 pub fn prophoto_to_linear(v: f32) -> f32 {
     let sign = v.signum();
@@ -174,7 +174,7 @@ const D65_TO_D50: [[f32; 3]; 3] = [
     [-0.0092345, 0.0150436, 0.7521316],
 ];
 
-// OKLab (CSS Color 4 / Björn Ottosson, aktualisierte Matrizen)
+// OKLab (CSS Color 4 / Björn Ottosson, updated matrices)
 const XYZ_D65_TO_LMS: [[f32; 3]; 3] = [
     [0.81902244, 0.36190626, -0.12887378],
     [0.032983654, 0.92928686, 0.036144666],
@@ -314,7 +314,7 @@ pub fn srgb_to_oklab(rgb: [f32; 3]) -> Oklab {
     xyz_d65_to_oklab(xyz)
 }
 
-/// Ungeclampte sRGB-Kodierung (Werte können außerhalb [0,1] liegen).
+/// Unclamped sRGB encoding (values may lie outside [0,1]).
 pub fn oklab_to_srgb_linear(oklab: Oklab) -> [f32; 3] {
     let xyz = oklab_to_xyz_d65(oklab);
     mul3(&XYZ_D65_TO_SRGB, xyz)
@@ -387,7 +387,7 @@ pub fn in_srgb_gamut(oklab: Oklab) -> bool {
         && lin[2] <= 1.0001
 }
 
-/// Gibt die sRGB-Darstellung zurück, wenn die Farbe hineinpasst.
+/// Returns the sRGB representation if the color fits.
 pub fn oklab_to_srgb_checked(oklab: Oklab) -> Option<[f32; 3]> {
     let lin = oklab_to_srgb_linear(oklab);
     if lin.iter().all(|v| *v >= -1e-4 && *v <= 1.0001) {
@@ -402,7 +402,7 @@ pub fn oklab_to_srgb_checked(oklab: Oklab) -> Option<[f32; 3]> {
 }
 
 // ---------------------------------------------------------------------------
-// Eingebaute RGB-Farbräume (exakte Dekodierung)
+// Built-in RGB color spaces (exact decoding)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -502,7 +502,7 @@ pub fn delta_e_ok(a: Oklab, b: Oklab) -> f32 {
     (dl * dl + da * da + db * db).sqrt()
 }
 
-/// CIEDE2000 mit kL = kC = kH = 1.
+/// CIEDE2000 with kL = kC = kH = 1.
 pub fn delta_e_2000(lab1: Lab, lab2: Lab) -> f32 {
     let (l1, a1, b1) = (lab1.l as f64, lab1.a as f64, lab1.b as f64);
     let (l2, a2, b2) = (lab2.l as f64, lab2.a as f64, lab2.b as f64);
@@ -592,14 +592,14 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Zirkulärer Abstand zweier Hue-Winkel in Grad [0, 180].
+/// Circular distance between two hue angles in degrees [0, 180].
 #[inline]
 pub fn hue_distance(a: f32, b: f32) -> f32 {
     let d = (a - b).rem_euclid(360.0);
     if d > 180.0 { 360.0 - d } else { d }
 }
 
-/// Weiche Bandmaske: 1 innerhalb `width`, weicher Abfall über `feather`.
+/// Soft band mask: 1 inside `width`, smooth falloff over `feather`.
 #[inline]
 pub fn band_weight(hue: f32, center: f32, width: f32, feather: f32) -> f32 {
     let d = hue_distance(hue, center);
@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(band_weight(10.0, 350.0, 40.0, 25.0), 1.0);
         let mid = band_weight(214.0, 264.0, 40.0, 25.0);
         assert!(mid > 0.0 && mid < 1.0);
-        // Rot bleibt bei Blau-Selektion unberührt
+        // Red stays untouched when selecting blue
         assert_eq!(band_weight(29.0, 264.0, 40.0, 25.0), 0.0);
     }
 }

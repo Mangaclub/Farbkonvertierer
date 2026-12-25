@@ -1,4 +1,4 @@
-//! Kommandozeilen-Schnittstelle (headless Konvertierung, Analyse, Benchmark).
+//! Command-line interface (headless conversion, analysis, benchmark).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use crate::settings::{BLUE_BAND, Engine, GamutMapping, Intent, Settings, hue_ban
 #[command(
     name = "farbkonvertierer",
     version,
-    about = "Farbtreuer RGB→CMYK-Konverter (ICC, OKLCh Local-MINDE, GCR-Optimierung, 3D-LUT)",
+    about = "Color-faithful RGB → CMYK converter (ICC, OKLCh Local-MINDE, GCR optimization, 3D LUT)",
     long_about = None
 )]
 pub struct Cli {
@@ -33,22 +33,22 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Bild nach CMYK (TIFF mit ICC) oder Softproof (PNG) konvertieren.
+    /// Convert an image to CMYK (TIFF with ICC) or a soft proof (PNG).
     Convert(ConvertArgs),
-    /// Farbtreue eines Bildes analysieren (ΔE2000, ΔEOK, TAC).
+    /// Analyze image color fidelity (ΔE2000, ΔEOK, TAC).
     Analyze(AnalyzeArgs),
-    /// Methodenvergleich auf einem sRGB-Farbwürfel inkl. LUT-Genauigkeit.
+    /// Compare methods on an sRGB color cube incl. LUT accuracy.
     Benchmark(BenchArgs),
-    /// Verfügbare gebündelte Profile und Methoden anzeigen.
+    /// List bundled profiles and available methods.
     Profiles,
 }
 
 #[derive(Clone, Debug, Args)]
 pub struct CommonArgs {
-    /// Ausgabeprofil: gebündelte ID oder Pfad zu einer .icc/.icm-Datei.
+    /// Output profile: bundled ID or path to an .icc/.icm file.
     #[arg(long)]
     pub profile: Option<String>,
-    /// Eingabeprofil: auto, srgb, display-p3, adobe-rgb, prophoto, rec2020 oder Pfad zu .icc.
+    /// Input profile: auto, srgb, display-p3, adobe-rgb, prophoto, rec2020 or path to .icc.
     #[arg(long)]
     pub input_profile: Option<String>,
     #[arg(long, value_enum)]
@@ -57,48 +57,48 @@ pub struct CommonArgs {
     pub engine: Option<Engine>,
     #[arg(long, value_enum)]
     pub gamut: Option<GamutMapping>,
-    /// JSON-Preset mit Einstellungen.
+    /// JSON preset with settings.
     #[arg(long)]
     pub preset: Option<PathBuf>,
-    /// Total Area Coverage in Prozent (150..350).
+    /// Total area coverage in percent (150..350).
     #[arg(long)]
     pub tac: Option<f32>,
-    /// GCR-Stärke in Prozent (0..100).
+    /// GCR strength in percent (0..100).
     #[arg(long)]
     pub gcr_strength: Option<f32>,
-    /// Schwarzstart in Prozent (0..50).
+    /// Black start in percent (0..50).
     #[arg(long)]
     pub black_start: Option<f32>,
-    /// Schwarzbreite in Prozent (10..90).
+    /// Black width in percent (10..90).
     #[arg(long)]
     pub black_width: Option<f32>,
-    /// Blauton-Farbtonverschiebung in Grad (-45..+45; positiv → Violett, negativ → Cyan).
+    /// Blue hue shift in degrees (-45..+45; positive → violet, negative → cyan).
     #[arg(long, allow_negative_numbers = true)]
     pub blue_hue: Option<f32>,
-    /// Blauton-Sättigung in Prozent (-100..+100).
+    /// Blue saturation in percent (-100..+100).
     #[arg(long, allow_negative_numbers = true)]
     pub blue_chroma: Option<f32>,
-    /// Blauton-Helligkeit in OKLab-L-Punkten (-25..+25).
+    /// Blue lightness in OKLab L points (-25..+25).
     #[arg(long, allow_negative_numbers = true)]
     pub blue_lightness: Option<f32>,
-    /// Kernbreite der Hue-Bänder in Grad.
+    /// Core width of hue bands in degrees.
     #[arg(long)]
     pub band_width: Option<f32>,
-    /// Weicher Auslauf der Hue-Bänder in Grad.
+    /// Soft feather of hue bands in degrees.
     #[arg(long)]
     pub band_feather: Option<f32>,
-    /// Weitere Hue-Bänder: KEY:HUE,CHROMA,LIGHTNESS (z. B. green:5,10,-2). Mehrfach erlaubt.
+    /// Additional hue bands: KEY:HUE,CHROMA,LIGHTNESS (e.g. green:5,10,-2). May be repeated.
     #[arg(long = "hue-band")]
     pub hue_bands: Vec<String>,
     #[arg(long, allow_negative_numbers = true)]
     pub global_hue: Option<f32>,
-    /// Globale Sättigung in Prozent (-100..+100).
+    /// Global saturation in percent (-100..+100).
     #[arg(long, allow_negative_numbers = true)]
     pub global_chroma: Option<f32>,
-    /// Globale Helligkeit in OKLab-L-Punkten (-25..+25).
+    /// Global lightness in OKLab L points (-25..+25).
     #[arg(long, allow_negative_numbers = true)]
     pub global_lightness: Option<f32>,
-    /// Tintenkorrekturen in Prozentpunkten als C,M,Y,K (z. B. 0,-5,0,3).
+    /// Ink corrections in percentage points as C,M,Y,K (e.g. 0,-5,0,3).
     #[arg(long, allow_negative_numbers = true)]
     pub ink_shifts: Option<String>,
 }
@@ -159,20 +159,19 @@ impl CommonArgs {
         }
         for spec in &self.hue_bands {
             let (key, values) = spec.split_once(':').with_context(|| {
-                format!("--hue-band erwartet KEY:HUE,CHROMA,LIGHTNESS, bekam '{spec}'")
+                format!("--hue-band expects KEY:HUE,CHROMA,LIGHTNESS, got '{spec}'")
             })?;
-            let idx =
-                hue_band_index(key).with_context(|| format!("Unbekanntes Hue-Band '{key}'"))?;
+            let idx = hue_band_index(key).with_context(|| format!("Unknown hue band '{key}'"))?;
             let vals: Vec<f32> = values
                 .split(',')
                 .map(|v| {
                     v.trim()
                         .parse::<f32>()
-                        .context("Ungültiger Wert in --hue-band")
+                        .context("Invalid value in --hue-band")
                 })
                 .collect::<Result<_>>()?;
             if vals.len() != 3 {
-                bail!("--hue-band '{spec}' benötigt genau drei Werte (HUE,CHROMA,LIGHTNESS)");
+                bail!("--hue-band '{spec}' requires exactly three values (HUE,CHROMA,LIGHTNESS)");
             }
             s.hue.bands[idx].hue = vals[0];
             s.hue.bands[idx].chroma = vals[1] / 100.0;
@@ -184,11 +183,11 @@ impl CommonArgs {
                 .map(|v| {
                     v.trim()
                         .parse::<f32>()
-                        .context("Ungültiger Wert in --ink-shifts")
+                        .context("Invalid value in --ink-shifts")
                 })
                 .collect::<Result<_>>()?;
             if vals.len() != 4 {
-                bail!("--ink-shifts benötigt vier Werte C,M,Y,K");
+                bail!("--ink-shifts requires four values C,M,Y,K");
             }
             s.ink.shifts = [vals[0], vals[1], vals[2], vals[3]];
         }
@@ -201,7 +200,7 @@ impl CommonArgs {
         if choice.eq_ignore_ascii_case("auto") {
             return match embedded_icc {
                 Some(bytes) if !bytes.is_empty() => load_input_from_icc(bytes.to_vec())
-                    .context("Eingebettetes ICC-Profil konnte nicht verwendet werden (--input-profile angeben)"),
+                    .context("Embedded ICC profile could not be used (specify --input-profile)"),
                 _ => Ok(InputProfileSpec::srgb()),
             };
         }
@@ -210,16 +209,12 @@ impl CommonArgs {
         }
         let path = Path::new(choice);
         if path.exists() {
-            let bytes = std::fs::read(path).with_context(|| {
-                format!(
-                    "Eingabeprofil '{}' konnte nicht gelesen werden",
-                    path.display()
-                )
-            })?;
+            let bytes = std::fs::read(path)
+                .with_context(|| format!("Could not read input profile '{}'", path.display()))?;
             return load_input_from_icc(bytes);
         }
         bail!(
-            "Unbekanntes Eingabeprofil '{choice}'. Erlaubt: auto, srgb, display-p3, adobe-rgb, prophoto, rec2020 oder ein ICC-Dateipfad."
+            "Unknown input profile '{choice}'. Allowed: auto, srgb, display-p3, adobe-rgb, prophoto, rec2020 or an ICC file path."
         );
     }
 }
@@ -242,7 +237,7 @@ pub fn resolve_output(
         return Ok((profile, bytes, path.display().to_string(), label));
     }
     bail!(
-        "Unbekanntes Ausgabeprofil '{profile_spec}'. Siehe `farbkonvertierer profiles` oder Pfad zu einer .icc-Datei angeben."
+        "Unknown output profile '{profile_spec}'. See `farbkonvertierer profiles` or pass a path to an .icc file."
     )
 }
 
@@ -281,12 +276,12 @@ pub struct ConvertArgs {
     pub output: PathBuf,
     #[arg(long, value_enum, default_value = "auto")]
     pub format: OutputFormat,
-    /// TIFF-Bittiefe: 8 oder 16.
+    /// TIFF bit depth: 8 or 16.
     #[arg(long, default_value_t = 16)]
     pub bits: u8,
     #[arg(long, default_value_t = 300.0)]
     pub dpi: f32,
-    /// Optionale JSON-Reportdatei mit exakten Kennzahlen.
+    /// Optional JSON report file with exact metrics.
     #[arg(long)]
     pub report: Option<PathBuf>,
     #[arg(long, default_value_t = 65536)]
@@ -300,7 +295,7 @@ pub struct AnalyzeArgs {
     pub input: PathBuf,
     #[arg(long, default_value_t = 65536)]
     pub samples: usize,
-    /// Report als JSON ausgeben.
+    /// Emit the report as JSON.
     #[arg(long)]
     pub json: bool,
     #[command(flatten)]
@@ -317,7 +312,7 @@ pub struct BenchArgs {
 
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        None => bail!("GUI-Modus wird über die Binärdatei gestartet"),
+        None => bail!("GUI mode is started through the binary"),
         Some(Command::Convert(args)) => cmd_convert(args),
         Some(Command::Analyze(args)) => cmd_analyze(args),
         Some(Command::Benchmark(args)) => cmd_benchmark(args),
@@ -354,18 +349,18 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
     };
     let stats = analyze_source_image(&conv, &img, args.samples.max(1));
     println!(
-        "Konvertiert: {} → {}",
+        "Converted: {} → {}",
         args.input.display(),
         info.path.display()
     );
     println!(
-        "  Bild:        {} × {} px · {} Bit",
+        "  Image:       {} × {} px · {} bit",
         info.width, info.height, info.bits
     );
-    println!("  Profil:      {}", conv.transforms.output_name);
+    println!("  Profile:     {}", conv.transforms.output_name);
     println!("  Pipeline:    {}", settings.summary());
     println!(
-        "  Tinte:       TAC max {:.1} % · Mittel {:.1} % · C/M/Y/K {:.0}/{:.0}/{:.0}/{:.0} %",
+        "  Ink:         TAC max {:.1} % · mean {:.1} % · C/M/Y/K {:.0}/{:.0}/{:.0}/{:.0} %",
         info.ink.max_tac_pct,
         info.ink.mean_tac_pct,
         info.ink.mean_ink_pct[0],
@@ -374,7 +369,7 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
         info.ink.mean_ink_pct[3]
     );
     println!(
-        "  Farbtreue:   ΔE00 Mittel {:.2} · P95 {:.2} · Max {:.2} | ΔEOK Mittel {:.4} · >JND {:.1} % | Gamut-Mapping {:.1} % (Stichprobe {})",
+        "  Fidelity:    ΔE00 mean {:.2} · P95 {:.2} · max {:.2} | ΔEOK mean {:.4} · >JND {:.1} % | Gamut mapping {:.1} % (sample {})",
         stats.mean_de2000,
         stats.p95_de2000,
         stats.max_de2000,
@@ -383,7 +378,7 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
         stats.mapped_pct,
         stats.samples
     );
-    println!("  Dauer:       {:.0} ms", info.duration_ms);
+    println!("  Duration:    {:.0} ms", info.duration_ms);
     if let Some(report_path) = args.report {
         let report = ConvertReport {
             input: args.input.display().to_string(),
@@ -398,14 +393,8 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
             ink: info.ink.clone(),
             stats,
         };
-        std::fs::write(&report_path, serde_json::to_string_pretty(&report)?).with_context(
-            || {
-                format!(
-                    "Report '{}' konnte nicht geschrieben werden",
-                    report_path.display()
-                )
-            },
-        )?;
+        std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)
+            .with_context(|| format!("Could not write report '{}'", report_path.display()))?;
         println!("  Report:      {}", report_path.display());
     }
     Ok(())
@@ -451,28 +440,28 @@ fn cmd_analyze(args: AnalyzeArgs) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&rep)?);
     } else {
         println!(
-            "Analyse: {} ({} × {} px)",
+            "Analysis: {} ({} × {} px)",
             args.input.display(),
             img.width,
             img.height
         );
-        println!("  Profil:    {}", conv.transforms.output_name);
+        println!("  Profile:   {}", conv.transforms.output_name);
         println!("  Pipeline:  {}", settings.summary());
-        println!("  Stichprobe: {} Pixel (exakt, ohne LUT)", stats.samples);
+        println!("  Sample:    {} pixels (exact, no LUT)", stats.samples);
         println!(
-            "  ΔE2000:    Mittel {:.2} · P95 {:.2} · Max {:.2}",
+            "  ΔE2000:    mean {:.2} · P95 {:.2} · max {:.2}",
             stats.mean_de2000, stats.p95_de2000, stats.max_de2000
         );
         println!(
-            "  ΔEOK:      Mittel {:.4} · P95 {:.4} · Max {:.4}",
+            "  ΔEOK:      mean {:.4} · P95 {:.4} · max {:.4}",
             stats.mean_de_ok, stats.p95_de_ok, stats.max_de_ok
         );
         println!(
-            "  Gamut:     {:.1} % sichtbar abweichend (> 0,02) · {:.1} % per OKLCh-Mapping komprimiert",
+            "  Gamut:     {:.1} % visibly deviating (> 0.02) · {:.1} % compressed by OKLCh mapping",
             stats.beyond_jnd_pct, stats.mapped_pct
         );
         println!(
-            "  Tinte:     TAC max {:.1} % · Mittel {:.1} % · C/M/Y/K {:.1}/{:.1}/{:.1}/{:.1} %",
+            "  Ink:       TAC max {:.1} % · mean {:.1} % · C/M/Y/K {:.1}/{:.1}/{:.1}/{:.1} %",
             stats.max_tac_pct,
             stats.mean_tac_pct,
             stats.mean_ink_pct[0],
@@ -491,12 +480,12 @@ fn cmd_benchmark(args: BenchArgs) -> Result<()> {
         return Ok(());
     }
     println!(
-        "Methodenvergleich · {} · {} sRGB-Gitterpunkte",
+        "Method comparison · {} · {} sRGB grid points",
         report.profile, report.grid_points
     );
     println!(
         "{:<46} {:>8} {:>8} {:>8} {:>10} {:>7} {:>8} {:>8} {:>8}",
-        "Methode", "ΔE00 Ø", "P95", "Max", "ΔEOK Ø", ">JND%", "TACmax", "TACØ", "HueØ"
+        "Method", "ΔE00 Ø", "P95", "Max", "ΔEOK Ø", ">JND%", "TACmax", "TACØ", "HueØ"
     );
     for row in &report.methods {
         let s = &row.stats;
@@ -513,10 +502,10 @@ fn cmd_benchmark(args: BenchArgs) -> Result<()> {
             row.mean_hue_shift_deg
         );
     }
-    println!("\n3D-LUT-Genauigkeit (tetraedrisch, gegen exakte Pipeline, 2000 Zufallsfarben):");
+    println!("\n3D LUT accuracy (tetrahedral, vs exact pipeline, 2000 random colors):");
     for l in &report.lut {
         println!(
-            "  {0:>2}³ = {1:>6} Knoten · {2:>6.1} ms Aufbau · {3:>4} KiB · mittlerer Tintenfehler {4:.3} pp · max {5:.3} pp",
+            "  {0:>2}³ = {1:>6} nodes · {2:>6.1} ms build · {3:>4} KiB · mean ink error {4:.3} pp · max {5:.3} pp",
             l.resolution,
             l.resolution * l.resolution * l.resolution,
             l.build_ms,
@@ -529,29 +518,29 @@ fn cmd_benchmark(args: BenchArgs) -> Result<()> {
 }
 
 fn cmd_profiles() -> Result<()> {
-    println!("Gebündelte CMYK-Ausgabeprofile:");
+    println!("Bundled CMYK output profiles:");
     for p in BUNDLED_OUTPUT_PROFILES {
         println!(
-            "  {:<16} {:<28} {} (Standard-TAC {:.0} %)",
+            "  {:<16} {:<28} {} (default TAC {:.0} %)",
             p.id, p.name, p.description, p.default_tac
         );
     }
     println!(
-        "\nEingabeprofile: auto, srgb, display-p3, adobe-rgb, prophoto, rec2020 oder Pfad zu .icc"
+        "\nInput profiles: auto, srgb, display-p3, adobe-rgb, prophoto, rec2020 or path to .icc"
     );
-    println!("Ausgabeprofile: gebündelte ID oder Pfad zu .icc/.icm");
+    println!("Output profiles: bundled ID or path to .icc/.icm");
     println!("\nEngines: icc, gcr-optimized");
     println!("Intents: perceptual, relative, saturation, absolute");
     println!("Gamut: profile, oklch (Local-MINDE), clip");
     Ok(())
 }
 
-/// Nur für Tests: CLI-Parser bauen.
+/// For tests only: build the CLI parser.
 pub fn parse_for_test(args: &[&str]) -> Cli {
     Cli::parse_from(std::iter::once("farbkonvertierer").chain(args.iter().copied()))
 }
 
-/// Wird von main verwendet, wenn keine GUI gestartet werden soll.
+/// Used by main when no GUI should be started.
 pub fn run_from_env() -> Result<()> {
     let cli = Cli::parse();
     run(cli)

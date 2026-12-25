@@ -1,8 +1,8 @@
-//! 3D-LUT mit tetraedrischer Interpolation.
+//! 3D LUT with tetrahedral interpolation.
 //!
-//! Umsetzung der in Luxen (2026, arXiv:2610.00203) beschriebenen Methode für
-//! RGB→CMYK: 16 Bit pro Kanal, grobes Gitter, Tetraeder-Interpolation. Für
-//! 17³/33³/65³/129³/257³ Gitter ist der 8-Bit-Pfad rein ganzzahlig.
+//! Implementation of the method described in Luxen (2026, arXiv:2610.00203) for
+//! RGB→CMYK: 16 bits per channel, coarse lattice, tetrahedral interpolation. For
+//! 17³/33³/65³/129³/257³ lattices the 8-bit path is purely integer.
 
 use rayon::prelude::*;
 
@@ -90,12 +90,12 @@ fn index_of(r: usize, g: usize, b: usize, n: usize) -> usize {
 fn validate_resolution(n: usize) -> usize {
     assert!(
         n >= 3 && !n.is_power_of_two() && (n - 1).is_power_of_two(),
-        "LUT-Auflösung muss 2^k + 1 sein (z. B. 17, 33, 65)"
+        "LUT resolution must be 2^k + 1 (e.g. 17, 33, 65)"
     );
     n
 }
 
-/// CMYK-LUT mit 16-Bit-Stützstellen. Der Speicherbedarf beträgt 8 Bytes pro Knoten.
+/// CMYK LUT with 16-bit nodes. Memory usage is 8 bytes per node.
 #[derive(Clone)]
 pub struct CmykLut {
     n: usize,
@@ -103,7 +103,7 @@ pub struct CmykLut {
 }
 
 impl CmykLut {
-    /// `f(r, g, b)` liefert CMYK in [0,1]. Die Knoten werden parallel ausgewertet.
+    /// `f(r, g, b)` returns CMYK in [0,1]. Nodes are evaluated in parallel.
     pub fn build<F>(n: usize, f: F) -> Self
     where
         F: Fn(f32, f32, f32) -> [f32; 4] + Sync,
@@ -131,8 +131,8 @@ impl CmykLut {
         self.nodes[index_of(r, g, b, self.n)]
     }
 
-    /// Rein ganzzahlige Interpolation für 8-Bit-RGB (12-Bit-Gewichte, keine Division zur Laufzeit).
-    /// Die Koordinaten werden so abgebildet, dass 0 und 255 exakt auf den Eckknoten landen.
+    /// Purely integer interpolation for 8-bit RGB (12-bit weights, no runtime division).
+    /// Coordinates are mapped so 0 and 255 land exactly on corner nodes.
     pub fn sample_u8(&self, rgb: [u8; 3]) -> [u16; 4] {
         const W_BITS: u32 = 12;
         const W_SCALE: u32 = 1 << W_BITS;
@@ -168,7 +168,7 @@ impl CmykLut {
         ]
     }
 
-    /// Tetraedrische Interpolation mit Gleitkommagewichten (für 16-Bit-Export).
+    /// Tetrahedral interpolation with floating-point weights (for 16-bit export).
     pub fn sample_f32(&self, rgb: [f32; 3]) -> [f32; 4] {
         let n1 = (self.n - 1) as f32;
         let rf = rgb[0].clamp(0.0, 1.0) * n1;
@@ -202,7 +202,7 @@ impl CmykLut {
     }
 }
 
-/// 3-Kanal-LUT mit f32-Stützstellen (z. B. für den OKLab-Zielfarbraum der Vorschau).
+/// 3-channel LUT with f32 nodes (e.g. for the preview's OKLab target space).
 #[derive(Clone)]
 pub struct FloatLut3 {
     n: usize,
