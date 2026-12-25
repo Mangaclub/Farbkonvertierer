@@ -1,0 +1,253 @@
+# Forschung & Methodik: farbtreue RGB→CMYK-Konvertierung
+
+Stand: Dezember 2026 · Bezug: Farbkonvertierer 0.1 (Rust)
+
+## 1. Warum es keine „eine“ RGB→CMYK-Formel gibt
+
+RGB ist ein additives, geräteabhängiges Lichtmodell mit drei Kanälen. CMYK ist ein
+subtraktives Vierfarben-Druckmodell: Papier, Farbstoffe, Schichtdicke, Rasterung,
+Trocknung und Messbedingungen bestimmen, welche Farbe eine bestimmte Tintenkombination
+tatsächlich erzeugt. Die Abbildung ist daher
+
+* **unterbestimmt** (3 Eingabewerte → 4 Ausgabewerte, unendlich viele CMYK-Kombinationen
+  können bei idealen Farbstoffen denselben Farbeindruck erzeugen),
+* **geräteabhängig** (ein CMYK-Wert hat auf gestrichenem und ungestrichenem Papier
+  unterschiedliche Farbe),
+* **gamut-begrenzt** (viele leuchtende RGB-Farben sind im Druck nicht darstellbar).
+
+Naive Formeln wie `C = 1 − R, M = 1 − G, Y = 1 − B` oder einfache UCR/GCR-Abzüge sind
+deshalb keine farbtreuen Konvertierungen. Im reproduzierbaren Benchmark des Projekts
+(2.197 sRGB-Stützfarben, Ausgabe PSO Coated v3/FOGRA51, Softproof über die
+A2B-Tabellen des Profils) erreichen sie mittlere Farbabstände von **12–14 ΔE00**;
+profilbasierte Verfahren liegen je nach Gamut-Strategie bei **4,6–5,7 ΔE00**.
+
+## 2. Aktueller Stand: Was ist „state of the art“?
+
+### 2.1 ICC-profilbasierte Farbtransformation (Industriestandard)
+
+Die ICC-Spezifikation (ICC.1:2022) beschreibt Profile mit einem geräteunabhängigen
+Profilverbindungsraum (PCS, D50-basiert) und mehrdimensionalen LUTs:
+
+* **A2B-Tabellen**: Gerätefarbe (CMYK) → PCS (CIELAB/XYZ) – die „Vorwärtsmessung“ des
+  Druckprozesses.
+* **B2A-Tabellen**: PCS → Gerätefarbe (CMYK) – die eigentliche Separation.
+* **Rendering Intents**: perzeptuell, relativ farbmetrisch, Sättigung, absolut
+  farbmetrisch. Jeder Intent kann eigene LUT-Tags (`A2B0/1/2`, `B2A0/1/2`) nutzen.
+* **Schwarzpunktkompensation (BPC)**: bildet den Quellschwarzpunkt auf den
+  Geräteschwarzpunkt ab, damit Schattenzeichnung erhalten bleibt und der Roundtrip
+  schließt.
+
+Für den Druck ist die Verwendung eines **charakterisierten Ausgabeprofils** der
+Goldstandard. Das Projekt bündelt daher aktuelle ECI-Profile (ISO 12647-2:2013):
+
+| Profil | Druckbedingung | Charakterisierung | Typische Verwendung |
+|---|---|---|---|
+| PSO Coated v3 | Premium gestrichenes Papier, Offset | FOGRA51 | Akzidenz-Offset, Standardfall |
+| PSO Uncoated v3 | Naturpapier, Offset | FOGRA52 | ungestrichene Papiere |
+| eciCMYK v2 | medienneutraler CMYK-Austauschraum | FOGRA53/FOGRA59 | Archivierung, Austausch |
+
+Das ECI-Infoblatt zu PSO Coated v3 dokumentiert die Profilparameter: Schwarzstart
+10 %, TAC 300 %, maximales Schwarz 96 %. Diese Werte sind Teil des Profils und werden
+von der ICC-Engine automatisch angewandt; die TAC-Obergrenze kann in der Software
+zusätzlich verschärft werden.
+
+**Umsetzung:** `moxcms` (pure Rust, ICC-Unterstützung für RGB↔CMYK, 8/16/f32) liefert
+die B2A/A2B-Transformationen; die Farbmathematik (OKLab/OKLCh, Gamut-Mapping,
+Orientierung, Slider) liegt in eigenem Rust-Code.
+
+### 2.2 Gamut-Mapping: OKLCh Local-MINDE (CSS Color 4)
+
+Harte Kanalbegrenzung („Clipping“) ist einfach, verschiebt aber Farbton und Helligkeit
+und erzeugt an Gamutgrenzen sichtbare Kanten. Der aktuelle W3C-Standard **CSS Color 4**
+definiert ein perzeptuelles Gamut-Mapping in **OKLCh** (OKLab, Björn Ottosson 2020):
+
+1. Liegt die Farbe im Zielgamut, bleibt sie unverändert.
+2. Sonst wird die Chroma bei konstantem `L` und `H` binär reduziert, bis die
+   Rückabbildung in den Zielraum innerhalb der **JND von ΔEOK ≤ 0,02** liegt.
+3. Die Suche verwendet ε = 0,0001; das Ergebnis ist die geclippte Farbe an der
+   größten noch akzeptablen Chroma.
+
+Dieses „Local-MINDE“-Verfahren erhält Farbton und Helligkeit deutlich besser als
+Clipping. Der Preis ist eine etwas stärkere Chromareduktion bei weit außerhalb des
+Gamuts liegenden Farben.
+
+**Anpassung für ICC-Druckprofile:** Ein Ausgabeprofil ist kein exakter mathematischer
+Gamut. Die In-Gamut-Prüfung wird deshalb über den Profil-Roundtrip
+`PCS → B2A → A2B → PCS` mit BPC gemessen. In tiefen Schatten ist der Roundtrip-Fehler
+profilbedingt größer; die Schwelle wird daher auf
+`max(0,02, Fehler des Neutralpunkts + 0,004)` angehoben. Der Neutralpunkt ist damit
+immer zulässig, und die Abbildung bleibt über den gesamten Helligkeitsbereich stetig.
+Ohne diese Anpassung kann Local-MINDE in dunklen, gesättigten Bereichen sprunghaft
+auf einen neutralen Schwarzaufbau zurückfallen.
+
+**Benchmark-Ergebnis (sRGB-Würfel, 13³ = 2.197 Punkte, PSO Coated v3):**
+
+| Verfahren | ΔE00 Ø | ΔE00 P95 | ΔEOK Ø | mittl. Hue-Fehler | TAC Ø |
+|---|---:|---:|---:|---:|---:|
+| ICC relativ + BPC + Hard-Clipping | 4,61 | 15,25 | 0,0493 | 2,0° | 141 % |
+| ICC perzeptuell (Profil-Intent) | 5,65 | 15,95 | 0,0583 | 3,2° | 140 % |
+| **ICC relativ + BPC + OKLCh Local-MINDE** | 5,02 | 17,05 | 0,0480 | **0,8°** | **129 %** |
+| GCR-optimiert + Local-MINDE | 5,27 | 17,05 | 0,0506 | 1,0° | 129 % |
+
+Local-MINDE hat einen um 50 % geringeren mittleren Farbtonfehler als Clipping, spart
+Tinte und ist deshalb die Standardeinstellung. Clipping bleibt als Option verfügbar,
+wenn der minimale ΔE2000 im Vordergrund steht.
+
+### 2.3 Tetraedrische 3D-LUT (Luxen 2026)
+
+Die aktuelle Arbeit *„Implementation Note 2: Approximating a Smooth Three-Dimensional
+Function on a Coarse Lattice“* (Dennis Luxen, arXiv:2610.00203, September 2026)
+beschreibt die effiziente Approximation einer glatten 3D-Funktion – ausdrücklich am
+Beispiel RGB→CMYK:
+
+* Gitter mit `n` Zellen pro Achse (`17³` Knoten = 38 KiB bei 16-Bit-Werten),
+* **tetraedrische Interpolation** (6 Tetraeder pro Würfel, 4 Stützwerte),
+* 16-Bit-Stützstellen, exakte Wiedergabe von Weiß und Schwarz,
+* für 8-Bit-Eingaben ein rein ganzzahliger Pfad ohne Division und ohne Fließkomma.
+
+**Umsetzung im Projekt:**
+
+* `CmykLut`: 16-Bit-Stützstellen, 65³-Gitter (274.625 Knoten, 2,1 MiB) für die
+  Vorschau; 8-Bit-Lookup mit 12-Bit-Gewichten, 32-Bit-Zwischenwerten und exakter
+  Endpunktabbildung (0 und 255 landen auf Eckknoten); `sample_f32` für 16-Bit-Pfade.
+* `FloatLut3`: 33³-LUT für den OKLab-Zielwert der Vorschau (glatte Funktion).
+* Die Vorschau transformiert alle CMYK-Pixel gebündelt über den A2B-Pfad; Exporte
+  rechnen exakt pro Pixel (keine LUT-Näherung).
+
+**Gemessene Genauigkeit** gegen die exakte Pipeline (2.000 Zufallsfarben, Standard-
+Pipeline ICC relativ + OKLCh Local-MINDE, 4 Kanäle):
+
+| Gitter | Knoten | Aufbau | Größe | mittlerer Tintenfehler | max. Fehler |
+|---:|---:|---:|---:|---:|---:|
+| 17³ | 4.913 | ~1,2 ms | 38 KiB | 0,25 Prozentpunkte | 15,0 pp |
+| 33³ | 35.937 | ~5,2 ms | 280 KiB | 0,16 pp | 6,3 pp |
+| 65³ | 274.625 | ~36 ms | 2.145 KiB | **0,15 pp** | 4,5 pp |
+
+Der Mittelwert ist sehr klein; die Maximalfehler treten an steilen Gamutgrenzen auf
+(z. B. leuchtendes Gelb, wo Local-MINDE die Chroma stark reduziert). Deshalb nutzt die
+Vorschau 65³ und der Export die exakte Pixelpipeline.
+
+### 2.4 Farbmetrische GCR-Optimierung (eigene Hybrid-Methode)
+
+Klassisches GCR/UCR ersetzt einen Teil des Grauanteils durch Schwarz, arbeitet aber
+auf idealisierten CMY-Werten und ist für reale Druckfarben nicht farbtreu. Die
+GCR-Optimierung des Projekts verwendet das ICC-Profil als **Vorwärtsmodell**:
+
+1. Das Ausgabeprofil liefert eine farbmetrische Startlösung `CMYK0` (B2A, relativ).
+2. Aus der Helligkeit der Zielfarbe wird ein Grauanteil `g = 1 − max(R,G,B)` und
+   daraus ein Ziel-K nach der GCR-Kurve bestimmt:
+   `K = Stärke · smoothstep(Start, Start+Breite, g) · g`.
+3. Für festes `K` werden `C,M,Y` per **Gauß-Newton** (3×3-Jacobimatrix aus
+   Profil-A2B-Auswertungen, OKLab-Fehler, Schrittbegrenzung, Backtracking) so gelöst,
+   dass das Profil die Zielfarbe wiedergibt.
+4. Scheitert die Lösung (z. B. zu hohes K für eine gesättigte Farbe), wird ein
+   mittleres K versucht; andernfalls wird auf die farbmetrische ICC-Startlösung
+   zurückgefallen. Damit ist die Engine nie schlechter als die ICC-Trennung.
+
+Die Engine ist relativ farbmetrisch + BPC + OKLCh Local-MINDE und zeigt, wie sich
+GCR-Stärke, Schwarzstart und Schwarzbreite auf Farbtreue und Tintenmenge auswirken.
+Benchmark: Der mittlere TAC liegt bei beiden Local-MINDE-Varianten bei 129 %
+(gegenüber 141 % bei Clipping), das mittlere ΔE00 bei 5,27 für GCR-Optimierung und
+5,02 für die reine ICC-Engine. Auf dem Beispielbild sinkt der mittlere TAC leicht
+(188 % → 186 %), der mittlere ΔE00 steigt von 1,05 auf 1,55 (Standard-GCR 65 %).
+
+### 2.5 Wahrnehmungsgerechte Farb-Sliders in OKLCh
+
+Farbtonverschiebungen nur für z. B. Blautöne sind in RGB/HSB nicht sauber trennbar:
+HSL-Hue ist nicht perzeptuell gleichmäßig, Bandgrenzen erzeugen Sprünge, und
+Sättigungsänderungen verschieben den empfundenen Farbton. Die Sliders arbeiten
+deshalb in **OKLCh** mit
+
+* zirkulärer Hue-Distanz,
+* festem Kern `Width` und weichem `smoothstep`-Auslauf `Feather` (Standard 40°/25°),
+* additiver Überlagerung mehrerer Bänder (Rot, Orange, Gelb, Grün, Cyan, Blau,
+  Violett),
+* Farbton-, Chroma- und Helligkeitsreglern pro Band sowie global.
+
+Beispiel: Eine Verschiebung des Blau-Bandes um +19° verändert das mittlere OKLCh-Hue
+der blauen Pixel um +19°, während Rot/Grün unberührt bleiben (Unit-Test
+`hue_slider_changes_blue_more_than_red`). Die Slider-Wirkung wird vor dem
+Gamut-Mapping angewandt; die Farbtreue-Kennzahlen beziehen sich auf die angepasste
+Zielfarbe.
+
+### 2.6 Farbtreue-Bewertung und Softproof
+
+* **CIEDE2000** (Sharma/Wu/Dalal 2005, mit Referenz-Testpaaren geprüft) als
+  wahrnehmungsnahes Farbabstandsmaß.
+* **ΔEOK** (Euklid in OKLab) für Gamut-Mapping und JND-Vergleiche.
+* **Softproof**: CMYK → A2B → ProPhoto-Arbeitsraum (D50) → OKLab → sRGB-Display.
+* **TAC** (Total Area Coverage) wird pro Pixel überwacht und durch das TAC-Limit
+  hart begrenzt (CMY werden proportional reduziert, K bleibt erhalten).
+* **Gamut-Warnung** markiert Pixel mit ΔEOK > 0,02 gegen die angepasste Zielfarbe.
+
+#### Schwarzpunktkompensation für das CMYK-Vorwärtsmodell
+
+Ein wichtiger Befund der Entwicklung: `moxcms` wendet für CMYK-Quellen keine
+automatische BPC an. Ohne BPC bildet die relative B2A-Tabelle PCS-Schwarz auf den
+Medienschwarzpunkt ab, die A2B-Rückabbildung liefert aber nicht wieder PCS-Schwarz
+(bei PSO Coated v3 z. B. ein dunkles Grau statt 0). Lokales Gamut-Mapping hielt
+dadurch Schatten fälschlich für „außerhalb des Gamuts“ und zog sie auf Neutral.
+
+Die Software misst deshalb den Medienschwarzpunkt `BP` (Farbe des maximalen
+Schwarzaufbaus über A2B) und wendet BPC symmetrisch an:
+
+* Vorwärts: `P' = BP + P · (W − BP) / W` vor der B2A-Trennung (nur relativ
+  farbmetrisch; nicht bei perzeptuell/Sättigung/absolut).
+* Rückwärts: `P' = (P − BP) · W / (W − BP)` nach A2B für Softproof und
+  Vorwärtsmodell.
+
+Damit schließt der Roundtrip im Schattenraum, die Grauachse bleibt stabil und
+Local-MINDE springt nicht mehr auf reines K.
+
+## 3. Grenzen und Ausblick
+
+* Die Profile sind standardisierte Referenzdruckbedingungen, nicht die individuelle
+  kalibrierte Druckmaschine des Anwenders. Für Produktionsdruck sollte das eigene,
+  auf dem konkreten Papier/Prozess gemessene ICC-Profil geladen werden.
+* Kein spektrales Farbmodell (Kubelka-Munk/Neugebauer) und keine Ink-Cost-Optimierung;
+  TAC und Kanal-Shifts sind heuristisch.
+* BPC ist eine genäherte affine XYZ-Kompensation, nicht bitidentisch zu Little CMS.
+* OKLCh Local-MINDE ist für Bildschirmgamuts entworfen; die hier verwendete
+  profilbasierte In-Gamut-Prüfung mit angepasster Schwellenlogik ist eine
+  ingenieurmäßige Erweiterung, kein normiertes ICC-Verfahren.
+* Die Vorschau nutzt eine 65³-LUT (Näherung); für farbkritische Einzelfarben sind
+  Inspektor und Export exakt.
+* Der absolute Intent wird in der Softproof-Anzeige nicht als Papierweiß-Simulation
+  dargestellt; die Anzeige bewertet die gedruckte Farbe relativ zum Medium.
+* Kein PDF/X-Export, keine Sonderfarben, kein Mehrfarben-ICC (> 4 Kanäle), keine
+  CMYK-Eingabefarbraumverwaltung (CMYK-Bilder werden vom Decoder nach RGB gewandelt).
+* Mögliche nächste Schritte: spektrale Separation, ICC-v4-PRMG, CAM16-UCS als
+  Vergleichsraum, neuronale Restfehlerkorrektur für sehr grobe Profile, PDF/X-4-
+  Ausgabe mit OutputIntent.
+
+## 4. Quellen
+
+1. **ICC.1:2022** – Image technology colour management – Architecture, profile
+   format, and data structure. International Color Consortium.
+   <https://www.color.org/specification/ICC.1-2022-05.pdf>
+2. **W3C CSS Color Module Level 4** – §13 Gamut Mapping / OKLab / OKLCh.
+   <https://www.w3.org/TR/css-color-4/#css-gamut-mapping>
+3. **Björn Ottosson (2020)** – A perceptual color space for image processing.
+   <https://bottosson.github.io/posts/oklab/>
+4. **Dennis Luxen (2026)** – Implementation Note 2: Approximating a Smooth
+   Three-Dimensional Function on a Coarse Lattice. arXiv:2610.00203.
+   <https://arxiv.org/abs/2610.00203> · DOI: 10.48550/arXiv.2610.00203
+5. **Gaurav Sharma, Wencheng Wu, Edul N. Dalal (2005)** – The CIEDE2000
+   color-difference formula: Implementation notes, supplementary test data, and
+   mathematical observations. Color Research & Application 30(1), 21–30.
+   DOI: 10.1002/col.20070
+6. **European Color Initiative (ECI)** – ICC-Profile: PSO Coated v3 (FOGRA51),
+   PSO Uncoated v3 (FOGRA52), eciCMYK v2 (FOGRA53/FOGRA59).
+   <https://eci.org>
+7. **ISO 12647-2:2013** – Graphic technology – Process control for the production of
+   half-tone colour separations, proof and production prints – Part 2: Offset
+   lithographic processes.
+8. **moxcms** – Pure-Rust ICC color management library (Version 0.9.3).
+   <https://crates.io/crates/moxcms> · <https://github.com/awxkee/moxcms>
+9. **Muragul Muratbekova et al. (2025)** – Color Models in Image Processing: A Review
+   and Experimental Comparison. arXiv:2510.00584. (Kontext zu perzeptuellen
+   Farbmodellen und HS*-Familien.)
+10. **Little CMS** – Open Source Color Management Engine (Referenz für
+    BPC-Implementierungen). <https://www.littlecms.com/>
+11. **ECI-Infoblatt PSO Coated v3** – Profilparameter (Schwarzstart 10 %, TAC 300 %,
+    max. Schwarz 96 %), © 2015 European Color Initiative.

@@ -1,0 +1,306 @@
+# Farbkonvertierer
+
+**Farbtreue RGB → CMYK-Konvertierung in Rust** – mit echten ICC-Profilen, OKLab/OKLCh-Gamut-Mapping, farbmetrischer GCR-Optimierung, tetraedrischer 3D-LUT und hue-selektiven Farb-Sliders (z. B. nur Blautöne verschieben).
+
+[![License: MIT](https://img.shields.io/badge/Lizenz-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2024%20edition-orange.svg)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#installation)
+
+**English summary:** A Rust color-conversion suite (desktop GUI + CLI) that converts images to CMYK using real ICC profiles (bundled ECI FOGRA51/52/53 plus custom profiles), OKLab/OKLCh Local-MINDE gamut mapping, metric GCR optimization, tetrahedral 3D LUTs and hue-selective color sliders. It measures ΔE2000/ΔEOK/TAC live and exports 8/16-bit CMYK TIFF with embedded ICC, soft-proof PNGs and ink plates. UI and documentation are in German; see [Installation](#installation), [Quick start](#schnellstart) and the [CLI reference](#cli-referenz).
+
+![Farbkonvertierer GUI](docs/screenshot.png)
+
+## Screenshots
+
+**Softproof mit Live-Kennzahlen und Farbraum-Inspektor** – PSO Coated v3 (FOGRA51), OKLCh Local-MINDE, 65³-LUT, 0,76 Mio. Vorschau-Pixel:
+
+![Farbkonvertierer GUI – Softproof](docs/screenshot.png)
+
+**Hue-selektive Blau-Korrektur in der Split-Ansicht** – links Original, rechts Drucksimulation; das Blau-Band wurde um +17° Richtung Violett verschoben, der Inspektor zeigt Ziel-Hue 243,4° gegenüber Quell-Hue 226,4°, andere Bänder bleiben unverändert:
+
+![Blauton-Slider in der Split-Ansicht](docs/screenshot_blau.png)
+
+## Highlights
+
+- **ICC-basierte Trennung** mit PSO Coated v3 (FOGRA51), PSO Uncoated v3 (FOGRA52) und eciCMYK v2 (FOGRA53) sowie eigenen `.icc`-Profilen (Eingabe und Ausgabe).
+- **Aktuelles Gamut-Mapping:** OKLCh **Local-MINDE** nach CSS Color 4 (ΔEOK-JND 0,02, chromareduzierend, farbtontreu) – plus Profil-Intent, perzeptuell und Hard-Clipping im Vergleich.
+- **Farbmetrische GCR-Optimierung:** K wird über GCR-Kurve vorgegeben, CMY werden per Gauß-Newton gegen die A2B-Tabellen des Ausgabeprofils gelöst.
+- **Selektive Farb-Sliders in OKLCh:** Rot, Orange, Gelb, Grün, Cyan, **Blau**, Violett – je Band Farbton, Sättigung, Helligkeit; weiche Bandgrenzen (Breite + Feather) und globale Regler.
+- **Tintensteuerung:** TAC-Limit (150–350 %), C/M/Y/K-Shifts, Live-TAC-Balken und harte TAC-Begrenzung.
+- **Farbtreue-Messung in Echtzeit:** ΔE2000, ΔEOK, P95, Gamut-Komprimierung, TAC – über die gesamte Vorschau.
+- **Farbraum-Inspektor:** Quell-RGB (16 Bit), CMYK, OKLab/OKLCh (Ziel und Druck), CIELAB D50, ΔE – exakt pro Pixel unter dem Mauszeiger.
+- **Ansichten:** Softproof, Split (Original | Drucksimulation), Original, C/M/Y/K-Farbauszüge, Gamut-Warnung, TAC-Heatmap.
+- **Export:** 16-Bit- und 8-Bit-CMYK-TIFF (unkomprimiert, mit eingebettetem ICC-Profil), Softproof-PNG, vier Graustufen-Farbauszüge.
+- **Schnelle Vorschau:** 65³-CMYK-LUT (16-Bit-Stützstellen, 2,1 MiB) mit tetraedrischer Interpolation; Exporte rechnen exakt pro Pixel. Vorschau in 1100 px Kantenlänge (~120 ms pro Aktualisierung).
+- **Headless-CLI** für Konvertierung, Analyse, Benchmark und Presets.
+- **Getestet:** 33 Unit-Tests (Farbmathematik, CIEDE2000-Referenzpaare, Tetraeder-Interpolation, BPC/Gamut-Mapping, GCR-Löser, TAC, TIFF-Tags, Export-Reihenfolge, CLI-Namen).
+
+## Installation
+
+### Fertige Binaries
+
+Für **Windows (x64)** steht im [Release v0.1.0](https://github.com/Mangaclub/Farbkonvertierer/releases) ein vorgebautes Archiv (`farbkonvertierer-windows-x64.zip`) bereit. Demo-Bild und ECI-Profile sind ins Binary eingebettet – das Archiv enthält nur die ausführbare Datei sowie `README.md` und `LICENSE`.
+
+**Linux und macOS** werden aus dem Quellcode gebaut (siehe unten).
+
+### Aus dem Quellcode
+
+Voraussetzungen: Rust (stable, Edition 2024; getestet mit 1.99) und Windows, macOS oder Linux mit Desktop für die GUI. Unter Linux werden die üblichen GUI-Bibliotheken benötigt:
+
+```bash
+sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-dev
+```
+
+```powershell
+git clone https://github.com/Mangaclub/Farbkonvertierer.git
+cd Farbkonvertierer
+cargo build --release
+
+# GUI starten (Beispielbild wird automatisch geladen)
+.\target\release\farbkonvertierer.exe
+
+# oder systemweit installieren
+cargo install --path .
+farbkonvertierer        # GUI
+farbkonvertierer --help # CLI
+```
+
+## Schnellstart
+
+Alle Beispiele funktionieren nach `cargo install --path .` direkt mit `farbkonvertierer`; im Repository alternativ mit `cargo run --release --`:
+
+```powershell
+# GUI starten (Beispielbild wird automatisch geladen)
+cargo run --release
+
+# Alle CLI-Befehle
+cargo run --release -- --help
+
+# Bild analysieren (exakte Stichprobe, ohne LUT)
+cargo run --release -- analyze assets\sample.png --blue-hue 8 --blue-chroma 15
+
+# 16-Bit-CMYK-TIFF mit eingebettetem ICC-Profil exportieren
+cargo run --release -- convert assets\sample.png -o out_CMYK_16bit.tif --bits 16 --blue-hue 8 --blue-chroma 15
+
+# Softproof-PNG und Farbauszüge
+cargo run --release -- convert assets\sample.png -o softproof.png
+cargo run --release -- convert assets\sample.png -o platten --format plates --bits 8
+
+# Methodenvergleich + LUT-Genauigkeit
+cargo run --release -- benchmark
+
+# Gebündelte Profile
+cargo run --release -- profiles
+```
+
+Das Release-Binary liegt nach `cargo build --release` unter `target\release\farbkonvertierer.exe` (Windows). Ohne Argumente startet die GUI; `--gui` erzwingt sie.
+
+## GUI
+
+Die Oberfläche ist in drei Bereiche geteilt:
+
+- **Links – Steuerung:** Profile, Engine/Intent/Gamut, selektive Farbkorrektur, Schwarzaufbau (GCR), TAC und Tinten-Shifts. Alle Regler sind als Gradient-Slider mit Zahlenfeld, Reset-Pfeil und Doppelklick-Reset umgesetzt; die Farbverläufe zeigen direkt, wohin der Regler die Farbe bewegt.
+- **Mitte – Vorschau:** Umschaltbare Ansichten (Softproof, Split, Original, C, M, Y, K, Gamut, TAC). Der Split-Regler lässt sich ziehen; Mausbewegung über dem Bild zeigt ein Fadenkreuz.
+- **Rechts – Messung:** Kennzahlen der Vorschau (ΔE2000 Ø/P95/Max, ΔEOK Ø, Gamut-Anteil, TAC max/Ø), Farbraum-Inspektor mit Quell-/Softproof-Swatch, CMYK-Balken und Methode.
+
+**Bedienung:**
+
+| Aktion | Wirkung |
+|---|---|
+| **Bild öffnen** / Strg+O / Datei ins Fenster ziehen | Lädt PNG, JPEG, WebP, TIFF, BMP, GIF; EXIF-Orientierung und eingebettetes ICC werden berücksichtigt. |
+| **Exportieren ▾** | CMYK-TIFF 16/8 Bit mit ICC, Softproof-PNG, vier Farbauszüge. Läuft im Hintergrund, Status in der Fußleiste. |
+| **Slider ziehen** | Live-Vorschau: während des Ziehens gedrosselt (~350 ms), nach dem Loslassen sofort. Die Neuberechnung dauert ca. 120 ms für 0,76 Mio. Vorschau-Pixel (1100 px Kantenlänge). |
+| **Doppelklick auf Regler / ↺** | Setzt den einzelnen Regler zurück. |
+| **Slider zurücksetzen** | Setzt Hue-, GCR-, TAC- und Tintenregler auf Standard (Engine/Profil bleiben). |
+
+### Blautöne gezielt verschieben
+
+Im Abschnitt **Selektive Farbkorrektur** ist standardmäßig das Band **Blau (264°)** ausgewählt:
+
+- **Farbton** (−45°…+45°): positiv → Violett, negativ → Cyan. Die Maske wirkt in OKLCh mit 40° Kern + 25° weichem Auslauf, d. h. Rot/Grün bleiben praktisch unberührt.
+- **Sättigung** (−100 %…+100 %) und **Helligkeit** (−25…+25 L-Punkte) wirken nur auf das Band.
+- **Bandbreite / Weicher Auslauf** steuern die Selektivität; weitere Bänder (Grün, Cyan, Violett …) lassen sich über die Bandknöpfe kombinieren.
+
+Der Inspektor zeigt live, wie sich OKLCh-Hue, CMYK und ΔE des Pixels ändern. Für den Export stehen dieselben Regler als CLI-Flags bereit (`--blue-hue`, `--blue-chroma`, `--blue-lightness`, `--hue-band green:4,10,-2`, `--band-width`, `--band-feather`).
+
+## Pipeline
+
+```
+Quellbild (RGB16, EXIF-rotiert, ICC extrahiert)
+        │
+        ▼
+Quellprofil: exakte Matrix/TRC (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020)
+             oder ICC (→ ProPhoto-Arbeitsraum)
+        │  XYZ D50/D65 → OKLab/OKLCh
+        ▼
+Hue-selektive Sliders (weiche Bandmasken, global + pro Band)
+        │
+        ▼
+Gamut-Mapping:  OKLCh Local-MINDE  |  Profil-Intent  |  Hard-Clipping
+        │
+        ▼
+Separation:  ICC-B2A (relativ + BPC)  |  GCR-Optimierung (K-Kurve + Gauß-Newton gegen A2B)
+        │
+        ▼
+TAC-Limit + C/M/Y/K-Shifts
+        │
+        ├──► exakter Export: 16/8-Bit-CMYK-TIFF + ICC | Softproof-PNG | Farbauszüge
+        └──► Vorschau: 65³-CMYK-LUT + 33³-Ziel-LUT (tetraedrisch) → A2B-Softproof → sRGB
+```
+
+### Warum nicht einfach `C = 1 − R`?
+
+Weil RGB additiv und geräteabhängig, CMYK subtraktiv, unterbestimmt und papierspezifisch ist. Naive CMY-/UCR-/GCR-Formeln erreichen im Benchmark 12–14 ΔE00; die ICC-Pipeline liegt bei 4,6–5,7 ΔE00 (je nach Gamut-Strategie) und Local-MINDE reduziert zusätzlich den mittleren Farbtonfehler auf 0,8°. Details, Algorithmen und Quellen stehen in [docs/forschung.md](docs/forschung.md).
+
+## Methodenvergleich (reproduzierbar)
+
+`farbkonvertierer benchmark` testet 13³ = 2.197 sRGB-Stützfarben gegen PSO Coated v3 (FOGRA51); Softproof über A2B + BPC:
+
+| Methode | ΔE00 Ø | ΔE00 P95 | ΔE00 Max | ΔEOK Ø | > JND | TAC max | TAC Ø | Hue Ø |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Klassisch: Naive CMY (K = 0) | 12,45 | 25,50 | 36,44 | 0,0997 | 95,2 % | 300 % | 150 % | 17,5° |
+| Klassisch: UCR | 13,80 | 26,20 | 36,44 | 0,1146 | 96,0 % | 220 % | 135 % | 17,7° |
+| Klassisch: GCR idealisiert | 12,15 | 25,70 | 36,44 | 0,0975 | 95,0 % | 300 % | 149 % | 17,3° |
+| ICC relativ + BPC + Clipping | **4,61** | **15,25** | **20,41** | 0,0493 | 50,0 % | 295 % | 141 % | 2,0° |
+| ICC perzeptuell (Profil-Intent) | 5,65 | 15,95 | 19,87 | 0,0583 | 64,4 % | 296 % | 140 % | 3,2° |
+| **ICC relativ + BPC + OKLCh Local-MINDE** | 5,02 | 17,05 | 21,73 | **0,0480** | **49,8 %** | 295 % | **129 %** | **0,8°** |
+| GCR-Optimierung + Local-MINDE | 5,27 | 17,05 | 21,73 | 0,0506 | 50,2 % | 295 % | **129 %** | 1,0° |
+
+**Interpretation:** Clipping hat den kleinsten mittleren ΔE00, verschiebt aber Farbtöne deutlich stärker. Local-MINDE erhält den Farbton (~0,8° statt 2,0°), spart Tinte (129 % statt 141 %) und ist deshalb Standard. Der GCR-Löser erzeugt bei gleicher TAC einen separaten Schwarzaufbau; auf dem Beispielbild liegt er bei ΔE00 1,55 gegenüber 1,05 der ICC-Engine (Standard-GCR 65 %).
+
+### 3D-LUT-Genauigkeit (Vorschau)
+
+Tetraedrische LUT gegen die exakte Pipeline (2.000 Zufallsfarben, ICC + Local-MINDE):
+
+| Gitter | Knoten | Aufbau | Größe | mittlerer Tintenfehler | max. Fehler |
+|---:|---:|---:|---:|---:|---:|
+| 17³ | 4.913 | ~1 ms | 38 KiB | 0,25 pp | 15,0 pp |
+| 33³ | 35.937 | ~5 ms | 280 KiB | 0,16 pp | 6,3 pp |
+| 65³ | 274.625 | ~36 ms | 2.145 KiB | **0,15 pp** | 4,5 pp |
+
+Die Maximalfehler liegen an steilen Gamutgrenzen (z. B. leuchtendes Gelb). Die Vorschau nutzt daher 65³; Exporte rechnen exakt pro Pixel. Grundlage: Luxen (2026), arXiv:2610.00203.
+
+## CLI-Referenz
+
+```text
+farbkonvertierer [COMMAND]
+
+convert <INPUT> -o <OUTPUT> [--format auto|tiff|softproof|plates] [--bits 8|16]
+        [--dpi 300] [--report report.json] [--samples 65536] [COMMON]
+analyze <INPUT> [--samples 65536] [--json] [COMMON]
+benchmark [--profile pso-coated-v3] [--json]
+profiles
+```
+
+**Gemeinsame Optionen (`COMMON`):**
+
+| Option | Bedeutung |
+|---|---|
+| `--profile <ID\|PFAD>` | Ausgabeprofil: `pso-coated-v3`, `pso-uncoated-v3`, `ecicmyk-v2` oder `.icc`-Pfad |
+| `--input-profile <auto\|srgb\|display-p3\|adobe-rgb\|prophoto\|rec2020\|PFAD>` | Quellprofil; `auto` nutzt eingebettetes ICC, sonst sRGB |
+| `--engine icc\|gcr-optimized` | ICC-Trennung oder farbmetrische GCR-Optimierung |
+| `--intent perceptual\|relative\|saturation\|absolute` | Rendering-Intent (ICC-Engine; GCR immer relativ) |
+| `--gamut oklch\|profile\|clip` | OKLCh Local-MINDE, Profil-Intent oder Hard-Clipping |
+| `--preset preset.json` | Einstellungen aus JSON laden (Flags überschreiben) |
+| `--tac 300` | TAC-Limit in Prozent (150–350) |
+| `--gcr-strength 65 --black-start 10 --black-width 60` | Schwarzaufbau in Prozent |
+| `--blue-hue 8 --blue-chroma 15 --blue-lightness -3` | Blauton-Slider |
+| `--hue-band green:4,10,-2` | Weiteres Band: `KEY:HUE,CHROMA%,LIGHTNESS` (mehrfach) |
+| `--band-width 40 --band-feather 25` | Breite und weicher Auslauf der Bänder |
+| `--global-hue 0 --global-chroma 0 --global-lightness 0` | Globale Farbanpassung |
+| `--ink-shifts 0,-5,0,3` | C/M/Y/K-Korrektur in Prozentpunkten |
+
+Beispiele:
+
+```powershell
+# GCR-optimiert mit stärkerem Schwarzaufbau, 300 % TAC, Blau Richtung Violett
+farbkonvertierer convert foto.jpg -o foto_gcr.tif --engine gcr-optimized `
+  --gcr-strength 80 --black-start 5 --black-width 70 --tac 300 `
+  --blue-hue 6 --blue-chroma 10 --ink-shifts 0,-3,0,2 --report report.json
+
+# Eigenes Profil, perzeptueller Intent, Softproof
+farbkonvertierer convert foto.jpg -o proof.png --profile mein_druck.icc --intent perceptual --gamut profile
+
+# JSON-Analyse für CI/Reporting
+farbkonvertierer analyze foto.jpg --json --samples 100000 > analyse.json
+```
+
+### Preset-Format
+
+`Settings` ist vollständig serde-serialisierbar (`serde_json`). Ein Preset enthält `engine`, `intent`, `gamut`, `output_profile`, `hue` (mit `bands`-Array in der Reihenfolge Rot, Orange, Gelb, Grün, Cyan, Blau, Violett), `ink` und `gcr`. Der GUI-Report bzw. `settings.summary()` zeigt die aktuellen Werte; ein Preset lässt sich aus einem `--report`-JSON übernehmen (`settings`-Objekt).
+
+## Profile, Lizenzen und Danksagung
+
+- **PSO Coated v3 (FOGRA51)**, **PSO Uncoated v3 (FOGRA52)** und **eciCMYK v2 (FOGRA53)** sind © European Color Initiative (ECI), <https://eci.org>, und wurden von dort bezogen. Sie werden hier unverändert als Referenzdruckbedingungen mitgeliefert; für Produktionsdruck sollte das eigene, auf dem konkreten Prozess gemessene Profil geladen werden. Siehe [assets/profiles/README.md](assets/profiles/README.md).
+- **moxcms** (pure Rust ICC-Farbmanagement, BSD-3-Clause OR Apache-2.0): <https://github.com/awxkee/moxcms>.
+- **eframe/egui** (MIT OR Apache-2.0), **image**, **rayon**, **rfd**, **clap**, **serde**.
+- Der Code dieses Projekts steht unter der MIT-Lizenz (siehe [LICENSE](LICENSE)).
+
+## Projektstruktur
+
+```text
+src/
+  color.rs       XYZ/CIELAB/OKLab/OKLCh, sRGB/P3/AdobeRGB/ProPhoto/Rec.2020, ΔE2000, ΔEOK, Hue-Masken
+  profiles.rs    ECI-Profile (gebündelt), ICC-Laden/Validieren, Profil-Erkennung
+  settings.rs    Settings, Engines/Intents/Gamut, Hue-, Ink-, GCR-Regler, Presets
+  convert.rs     TransformSet, Pipeline, OKLCh Local-MINDE, BPC, Gauß-Newton-GCR, klassische Verfahren
+  lut.rs         CmykLut (16-Bit, integer 8-Bit-Pfad) + FloatLut3, tetraedrische Interpolation
+  preview.rs     Vorschau-Renderer: LUTs, Batch-Softproof, Streaming-Kennzahlen
+  metrics.rs     Stats + Histogramm-Perzentile
+  export.rs      Vollbild-Konvertierung, TIFF/PNG/Platten-Export, exakte Analyse
+  tiff.rs        TIFF-6.0-Writer für CMYK 8/16 Bit mit ICC-Tag
+  image_io.rs    Decoder, EXIF-Orientierung, ICC-Extraktion, Downsampling, Demo-Bild
+  benchmark.rs   Reproduzierbarer Methoden- und LUT-Vergleich
+  gui.rs         eframe/egui-Oberfläche inkl. Gradient-Slider und Inspektor
+  cli.rs         Clap-CLI (convert, analyze, benchmark, profiles)
+  main.rs        GUI- oder CLI-Start
+assets/
+  sample.png     Synthetisches Testbild (Aurora, Blautöne, Hauttöne, Spektral-/Graukeile)
+  profiles/      ECI-ICC-Profile
+docs/
+  forschung.md   Ausführliche Recherche, Algorithmen, Benchmarks, Quellen
+  screenshot.png, screenshot_blau.png  GUI-Screenshots
+tests/
+  cli_smoke.rs   End-to-End-Test der CLI
+tools/make_sample.py  Reproduzierbare Erzeugung des Demo-Bilds
+```
+
+## Tests und Validierung
+
+```powershell
+cargo test
+cargo clippy --all-targets
+cargo fmt --check
+```
+
+- 33 Unit-Tests + 1 CLI-Integrationstest (`tests/cli_smoke.rs`), u. a. OKLab-Referenzwerte, CIEDE2000 nach Sharma et al., Tetraeder-Interpolation (exakt für lineare Funktionen), Eckknoten exakt, Local-MINDE-Restfehler ≤ JND, Blau-Slider vs. Rot, TAC-Grenze, GCR-Farbtreue, TIFF-Tags/ICC-Einbettung, Export-Reihenfolge.
+- TIFF-Validierung mit Pillow/ImageCms: Modus `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, eingebettetes ICC-Profil (PSO Coated/Uncoated/eciCMYK), laden mit `ImageCms.ImageCmsProfile`.
+- CLI- und GUI-Export mit dem Beispielbild getestet (16-Bit-CMYK-TIFF, Softproof-PNG, vier Platten; GUI-Export im Hintergrund-Thread).
+
+## Mitwirken
+
+Issues und Pull Requests sind willkommen. Vor einem PR bitte lokal ausführen:
+
+```powershell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Änderungen an Farbmathematik, Gamut-Mapping oder GCR sollten mit einem passenden Benchmark-/Testnachweis kommen; die Methodik steht in [docs/forschung.md](docs/forschung.md).
+
+## Bekannte Grenzen
+
+- Standardprofile ersetzen keine individuelle Druckerkalibrierung; Papier/Prozess müssen zum Profil passen.
+- Kein spektrales Modell, keine Sonderfarben, kein PDF/X-Export, kein Mehrfarben-ICC.
+- Vorschau ist eine 65³-LUT-Näherung (mittlerer Fehler ~0,15 pp); für farbkritische Einzelfarben sind Inspektor und Export exakt.
+- CMYK-Eingabebilder werden vom Decoder nach RGB gewandelt und nicht als CMYK-Quellfarbraum verwaltet.
+- Absolute-Intent-Softproof simuliert kein Papierweiß; die Anzeige bewertet relativ zum Medium.
+- BPC ist eine genäherte affine XYZ-Kompensation, nicht bitidentisch zu Little CMS.
+- Der Vorschau-Renderblock (~120–150 ms bei 0,76 Mio. Pixeln; GCR-Engine etwas mehr) läuft im UI-Thread; die Bedienung bleibt durch Drosselung flüssig, sehr große Bilder sollten über die CLI/den Hintergrund-Export verarbeitet werden.
+
+## Weiterführende Dokumentation
+
+- [docs/forschung.md](docs/forschung.md) – ausführliche Recherche: ICC, CSS Color 4 Local-MINDE, tetraedrische LUT (Luxen 2026), farbmetrische GCR-Optimierung, BPC-Befund, Bewertung, Quellen.
+- [assets/profiles/README.md](assets/profiles/README.md) – Herkunft und Nutzung der ECI-Profile.
+- `farbkonvertierer benchmark --json` – maschinenlesbarer Methoden- und LUT-Report.
