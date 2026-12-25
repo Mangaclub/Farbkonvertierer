@@ -96,8 +96,9 @@ Static checks on the shipped artifacts:
   embedded version string `0.5.0`.
 - Windows: native release build, executed `--version` and conversion checks, Pillow/ImageCms TIFF validation,
   the 597 MP Corel TIFF regression test (load, analysis, 8-bit CMYK TIFF and 16-bit BigTIFF export), GUI
-  feature checks (pinned measurements, eyedropper/spot calibration incl. direct C/M/Y/K shifts, templates)
-  and CLI template with OKLCh + CMYK spot calibration.
+  feature checks (pinned measurements, eyedropper/spot calibration incl. direct C/M/Y/K shifts, templates,
+  built-in PSO Coated v3 Max Fidelity template) and CLI preset resolution for built-in template names plus
+  the OKLCh + CMYK spot calibration template.
 
 The Linux and macOS binaries have **not** been run on real Linux/macOS hardware yet. Feedback and issues
 from native runs are welcome.
