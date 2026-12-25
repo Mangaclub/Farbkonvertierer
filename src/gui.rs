@@ -2541,7 +2541,7 @@ impl App {
             .resizable(false)
             .default_width(560.0)
             .show(ctx, |ui| {
-                ui.label(RichText::new("Farbkonvertierer 0.2.1").strong().size(18.0).color(TEXT));
+                ui.label(RichText::new("Farbkonvertierer 0.2.2").strong().size(18.0).color(TEXT));
                 ui.label(RichText::new("Color-faithful RGB → CMYK conversion in Rust").color(ACCENT_SOFT).size(12.0));
                 ui.add_space(8.0);
                 ui.label(

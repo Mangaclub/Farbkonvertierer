@@ -3,15 +3,18 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::color::oklab_to_srgb8;
 use crate::convert::{Converter, PixelReport};
-use crate::image_io::{SourceImage, save_plates_png, save_softproof_png};
+use crate::image_io::{PngStream, SourceImage, SourcePixels};
 use crate::metrics::{Stats, StatsAccumulator};
-use crate::tiff::{write_cmyk_tiff_u8, write_cmyk_tiff_u16};
+use crate::tiff::CmykTiffWriter;
+
+const BAND_PIXELS: usize = 2 * 1024 * 1024;
+const TIFF_SOFTWARE: &str = "Farbkonvertierer 0.2.2 (Rust)";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct InkSummary {
@@ -21,34 +24,57 @@ pub struct InkSummary {
     pub mean_ink_pct: [f32; 4],
 }
 
-impl InkSummary {
-    fn from_f32_iter(iter: impl Iterator<Item = [f32; 4]>) -> Self {
-        let mut n = 0u64;
-        let mut max_tac = 0.0f32;
-        let mut sum_tac = 0.0f64;
-        let mut sum_ink = [0.0f64; 4];
-        for p in iter {
-            n += 1;
-            let tac: f32 = p.iter().sum();
-            max_tac = max_tac.max(tac);
-            sum_tac += tac as f64;
-            for i in 0..4 {
-                sum_ink[i] += p[i] as f64;
-            }
+#[derive(Default)]
+struct InkAccumulator {
+    n: u64,
+    max_tac: f32,
+    sum_tac: f64,
+    sum_ink: [f64; 4],
+}
+
+impl InkAccumulator {
+    fn add(&mut self, p: [f32; 4]) {
+        self.n += 1;
+        let tac: f32 = p.iter().sum();
+        self.max_tac = self.max_tac.max(tac);
+        self.sum_tac += tac as f64;
+        for i in 0..4 {
+            self.sum_ink[i] += p[i] as f64;
         }
-        if n == 0 {
-            return Self::default();
+    }
+
+    fn add_u8(&mut self, p: [u8; 4]) {
+        self.add([
+            p[0] as f32 / 255.0,
+            p[1] as f32 / 255.0,
+            p[2] as f32 / 255.0,
+            p[3] as f32 / 255.0,
+        ]);
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.n += other.n;
+        self.max_tac = self.max_tac.max(other.max_tac);
+        self.sum_tac += other.sum_tac;
+        for i in 0..4 {
+            self.sum_ink[i] += other.sum_ink[i];
         }
-        let nf = n as f64;
-        Self {
-            pixels: n,
-            max_tac_pct: max_tac * 100.0,
-            mean_tac_pct: (sum_tac / nf) as f32 * 100.0,
+    }
+
+    fn finish(&self) -> InkSummary {
+        if self.n == 0 {
+            return InkSummary::default();
+        }
+        let nf = self.n as f64;
+        InkSummary {
+            pixels: self.n,
+            max_tac_pct: self.max_tac * 100.0,
+            mean_tac_pct: (self.sum_tac / nf) as f32 * 100.0,
             mean_ink_pct: [
-                (sum_ink[0] / nf) as f32 * 100.0,
-                (sum_ink[1] / nf) as f32 * 100.0,
-                (sum_ink[2] / nf) as f32 * 100.0,
-                (sum_ink[3] / nf) as f32 * 100.0,
+                (self.sum_ink[0] / nf) as f32 * 100.0,
+                (self.sum_ink[1] / nf) as f32 * 100.0,
+                (self.sum_ink[2] / nf) as f32 * 100.0,
+                (self.sum_ink[3] / nf) as f32 * 100.0,
             ],
         }
     }
@@ -64,52 +90,153 @@ pub struct ExportInfo {
     pub ink: InkSummary,
 }
 
-pub fn convert_full_cmyk8(converter: &Converter, img: &SourceImage) -> (Vec<[u8; 4]>, InkSummary) {
-    let pixels: Vec<[u8; 4]> = img
-        .pixels16
+fn bands(total: usize) -> impl Iterator<Item = (usize, usize)> {
+    (0..total).step_by(BAND_PIXELS).map(move |start| {
+        let len = BAND_PIXELS.min(total - start);
+        (start, len)
+    })
+}
+
+fn read_band_f32(img: &SourceImage, start: usize, len: usize) -> Vec<[f32; 3]> {
+    let range = start * 3..(start + len) * 3;
+    match &img.pixels {
+        SourcePixels::Rgb8(raw) => raw[range]
+            .par_chunks_exact(3)
+            .map(|p| {
+                [
+                    p[0] as f32 / 255.0,
+                    p[1] as f32 / 255.0,
+                    p[2] as f32 / 255.0,
+                ]
+            })
+            .collect(),
+        SourcePixels::Rgb16(raw) => raw[range]
+            .par_chunks_exact(3)
+            .map(|p| {
+                [
+                    p[0] as f32 / 65535.0,
+                    p[1] as f32 / 65535.0,
+                    p[2] as f32 / 65535.0,
+                ]
+            })
+            .collect(),
+    }
+}
+
+fn convert_band_cmyk8(converter: &Converter, src: &[[f32; 3]]) -> (Vec<[u8; 4]>, InkAccumulator) {
+    let pixels: Vec<[u8; 4]> = src
         .par_iter()
         .map(|p| {
-            let core = converter.convert_cmyk([
-                p[0] as f32 / 65535.0,
-                p[1] as f32 / 65535.0,
-                p[2] as f32 / 65535.0,
-            ]);
+            let core = converter.convert_cmyk(*p);
             core.cmyk.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
         })
         .collect();
-    let summary = InkSummary::from_f32_iter(pixels.iter().map(|p| {
-        [
-            p[0] as f32 / 255.0,
-            p[1] as f32 / 255.0,
-            p[2] as f32 / 255.0,
-            p[3] as f32 / 255.0,
-        ]
-    }));
-    (pixels, summary)
+    let mut acc = InkAccumulator::default();
+    for p in &pixels {
+        acc.add_u8(*p);
+    }
+    (pixels, acc)
 }
 
-pub fn convert_full_cmyk16(
-    converter: &Converter,
-    img: &SourceImage,
-) -> (Vec<[u16; 4]>, InkSummary) {
-    let pairs: Vec<([u16; 4], [f32; 4])> = img
-        .pixels16
+fn convert_band_cmyk16(converter: &Converter, src: &[[f32; 3]]) -> (Vec<[u16; 4]>, InkAccumulator) {
+    let pairs: Vec<([u16; 4], [f32; 4])> = src
         .par_iter()
         .map(|p| {
-            let core = converter.convert_cmyk([
-                p[0] as f32 / 65535.0,
-                p[1] as f32 / 65535.0,
-                p[2] as f32 / 65535.0,
-            ]);
+            let core = converter.convert_cmyk(*p);
             let q = core
                 .cmyk
                 .map(|v| (v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16);
             (q, core.cmyk)
         })
         .collect();
-    let summary = InkSummary::from_f32_iter(pairs.iter().map(|(_, c)| *c));
-    let pixels = pairs.into_iter().map(|(q, _)| q).collect();
-    (pixels, summary)
+    let mut acc = InkAccumulator::default();
+    let mut pixels = Vec::with_capacity(pairs.len());
+    for (q, cmyk) in pairs {
+        acc.add(cmyk);
+        pixels.push(q);
+    }
+    (pixels, acc)
+}
+
+pub fn convert_full_cmyk8(converter: &Converter, img: &SourceImage) -> (Vec<[u8; 4]>, InkSummary) {
+    let mut pixels = Vec::with_capacity(img.len());
+    let mut acc = InkAccumulator::default();
+    for (start, len) in bands(img.len()) {
+        let src = read_band_f32(img, start, len);
+        let (band, band_acc) = convert_band_cmyk8(converter, &src);
+        pixels.extend_from_slice(&band);
+        acc.merge(&band_acc);
+    }
+    (pixels, acc.finish())
+}
+
+pub fn convert_full_cmyk16(
+    converter: &Converter,
+    img: &SourceImage,
+) -> (Vec<[u16; 4]>, InkSummary) {
+    let mut pixels = Vec::with_capacity(img.len());
+    let mut acc = InkAccumulator::default();
+    for (start, len) in bands(img.len()) {
+        let src = read_band_f32(img, start, len);
+        let (band, band_acc) = convert_band_cmyk16(converter, &src);
+        pixels.extend_from_slice(&band);
+        acc.merge(&band_acc);
+    }
+    (pixels, acc.finish())
+}
+
+fn stream_tiff_pixels(
+    converter: &Converter,
+    img: &SourceImage,
+    bits: u8,
+    writer: &mut CmykTiffWriter,
+    acc: &mut InkAccumulator,
+) -> Result<()> {
+    match bits {
+        8 => {
+            for (start, len) in bands(img.len()) {
+                let src = read_band_f32(img, start, len);
+                let (band, band_acc) = convert_band_cmyk8(converter, &src);
+                acc.merge(&band_acc);
+                writer.write_u8(&band)?;
+            }
+        }
+        16 => {
+            for (start, len) in bands(img.len()) {
+                let src = read_band_f32(img, start, len);
+                let (band, band_acc) = convert_band_cmyk16(converter, &src);
+                acc.merge(&band_acc);
+                writer.write_u16(&band)?;
+            }
+        }
+        other => bail!("Invalid TIFF bit depth: {other} (allowed: 8 or 16)"),
+    }
+    Ok(())
+}
+
+fn write_tiff_stream(
+    converter: &Converter,
+    img: &SourceImage,
+    path: &Path,
+    bits: u8,
+    dpi: f32,
+    description: &str,
+) -> Result<InkAccumulator> {
+    let icc = converter.transforms.output_bytes.as_slice();
+    let mut writer = CmykTiffWriter::create(
+        path,
+        img.width,
+        img.height,
+        bits as u16,
+        Some(icc),
+        description,
+        TIFF_SOFTWARE,
+        dpi,
+    )?;
+    let mut acc = InkAccumulator::default();
+    stream_tiff_pixels(converter, img, bits, &mut writer, &mut acc)?;
+    writer.finish()?;
+    Ok(acc)
 }
 
 pub fn export_cmyk_tiff(
@@ -120,40 +247,20 @@ pub fn export_cmyk_tiff(
     dpi: f32,
 ) -> Result<ExportInfo> {
     let t0 = Instant::now();
+    if bits != 8 && bits != 16 {
+        bail!("Invalid TIFF bit depth: {bits} (allowed: 8 or 16)");
+    }
     let description = format!(
         "Farbkonvertierer | {} | {}",
         converter.transforms.output_name,
         converter.settings.summary()
     );
-    let icc = converter.transforms.output_bytes.as_slice();
-    let ink = match bits {
-        8 => {
-            let (pixels, ink) = convert_full_cmyk8(converter, img);
-            write_cmyk_tiff_u8(
-                path,
-                img.width,
-                img.height,
-                &pixels,
-                Some(icc),
-                &description,
-                dpi,
-            )?;
-            ink
+    let ink = match write_tiff_stream(converter, img, path, bits, dpi, &description) {
+        Ok(acc) => acc.finish(),
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            return Err(e);
         }
-        16 => {
-            let (pixels, ink) = convert_full_cmyk16(converter, img);
-            write_cmyk_tiff_u16(
-                path,
-                img.width,
-                img.height,
-                &pixels,
-                Some(icc),
-                &description,
-                dpi,
-            )?;
-            ink
-        }
-        other => anyhow::bail!("Invalid TIFF bit depth: {other} (allowed: 8 or 16)"),
     };
     Ok(ExportInfo {
         path: path.to_path_buf(),
@@ -165,6 +272,36 @@ pub fn export_cmyk_tiff(
     })
 }
 
+fn write_softproof_stream(
+    converter: &Converter,
+    img: &SourceImage,
+    path: &Path,
+) -> Result<InkAccumulator> {
+    let mut png = PngStream::create_rgb(path, img.width, img.height)?;
+    let mut acc = InkAccumulator::default();
+    for (start, len) in bands(img.len()) {
+        let src = read_band_f32(img, start, len);
+        let (cmyk8, band_acc) = convert_band_cmyk8(converter, &src);
+        acc.merge(&band_acc);
+        let mut flat = Vec::with_capacity(len * 4);
+        for p in &cmyk8 {
+            for v in p {
+                flat.push(*v as f32 / 255.0);
+            }
+        }
+        let mut proof = vec![crate::color::Oklab::default(); len];
+        converter.transforms.cmyk_batch_to_oklab(&flat, &mut proof);
+        let rgb: Vec<[u8; 3]> = proof.par_iter().map(|o| oklab_to_srgb8(*o)).collect();
+        let mut rgb_flat = Vec::with_capacity(len * 3);
+        for p in rgb {
+            rgb_flat.extend_from_slice(&p);
+        }
+        png.write_all(&rgb_flat)?;
+    }
+    png.finish()?;
+    Ok(acc)
+}
+
 /// Full-resolution soft-proof PNG (sRGB, 8 bit).
 pub fn export_softproof_png(
     converter: &Converter,
@@ -172,19 +309,13 @@ pub fn export_softproof_png(
     path: &Path,
 ) -> Result<ExportInfo> {
     let t0 = Instant::now();
-    let (cmyk8, ink) = convert_full_cmyk8(converter, img);
-    let n = cmyk8.len();
-    let mut flat = Vec::with_capacity(n * 4);
-    for p in &cmyk8 {
-        for v in p {
-            flat.push(*v as f32 / 255.0);
+    let ink = match write_softproof_stream(converter, img, path) {
+        Ok(acc) => acc.finish(),
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            return Err(e);
         }
-    }
-    let mut proof = vec![crate::color::Oklab::default(); n];
-    converter.transforms.cmyk_batch_to_oklab(&flat, &mut proof);
-    let rgb: Vec<[u8; 3]> = proof.par_iter().map(|o| oklab_to_srgb8(*o)).collect();
-    let rgb_flat: Vec<u8> = rgb.into_iter().flatten().collect();
-    save_softproof_png(path, img.width, img.height, &rgb_flat)?;
+    };
     Ok(ExportInfo {
         path: path.to_path_buf(),
         width: img.width,
@@ -195,6 +326,41 @@ pub fn export_softproof_png(
     })
 }
 
+fn plate_paths(dir: &Path, stem: &str) -> Vec<PathBuf> {
+    ["C", "M", "Y", "K"]
+        .iter()
+        .map(|name| dir.join(format!("{stem}_{name}.png")))
+        .collect()
+}
+
+fn write_plates_stream(
+    converter: &Converter,
+    img: &SourceImage,
+    paths: &[PathBuf],
+) -> Result<InkAccumulator> {
+    let mut streams: Vec<PngStream> = paths
+        .iter()
+        .map(|p| PngStream::create_gray(p, img.width, img.height))
+        .collect::<Result<Vec<_>>>()?;
+    let mut acc = InkAccumulator::default();
+    for (start, len) in bands(img.len()) {
+        let src = read_band_f32(img, start, len);
+        let (cmyk8, band_acc) = convert_band_cmyk8(converter, &src);
+        acc.merge(&band_acc);
+        for (ch, stream) in streams.iter_mut().enumerate() {
+            let mut plane = Vec::with_capacity(len);
+            for p in &cmyk8 {
+                plane.push(p[ch]);
+            }
+            stream.write_all(&plane)?;
+        }
+    }
+    for stream in streams {
+        stream.finish()?;
+    }
+    Ok(acc)
+}
+
 /// Four grayscale ink plates in the given folder.
 pub fn export_plates(
     converter: &Converter,
@@ -202,13 +368,21 @@ pub fn export_plates(
     dir: &Path,
 ) -> Result<(Vec<PathBuf>, ExportInfo)> {
     let t0 = Instant::now();
-    let (cmyk8, ink) = convert_full_cmyk8(converter, img);
     let stem = img
         .path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("image");
-    let paths = save_plates_png(dir, stem, img.width, img.height, &cmyk8)?;
+    let paths = plate_paths(dir, stem);
+    let ink = match write_plates_stream(converter, img, &paths) {
+        Ok(acc) => acc.finish(),
+        Err(e) => {
+            for path in &paths {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(e);
+        }
+    };
     let info = ExportInfo {
         path: paths[0].clone(),
         width: img.width,
@@ -223,18 +397,13 @@ pub fn export_plates(
 /// Exact sample analysis of the full image (no LUT approximation).
 pub fn analyze_source_image(converter: &Converter, img: &SourceImage, max_samples: usize) -> Stats {
     let t0 = Instant::now();
-    let n = img.pixels16.len();
+    let n = img.len();
     let step = (n / max_samples.max(1)).max(1);
     let indices: Vec<usize> = (0..n).step_by(step).collect();
     let acc = indices
         .par_iter()
         .fold(StatsAccumulator::default, |mut acc, &i| {
-            let p = img.pixels16[i];
-            let rep: PixelReport = converter.report([
-                p[0] as f32 / 65535.0,
-                p[1] as f32 / 65535.0,
-                p[2] as f32 / 65535.0,
-            ]);
+            let rep: PixelReport = converter.report(img.pixel_f32_at(i));
             acc.add(
                 rep.delta_e_2000,
                 rep.delta_e_ok,
@@ -267,21 +436,14 @@ mod tests {
         let mut pixels16 = Vec::new();
         for y in 0..4u32 {
             for x in 0..5u32 {
-                pixels16.push([
+                pixels16.extend([
                     (x * 65535 / 4) as u16,
                     (y * 65535 / 3) as u16,
                     ((x + y) * 65535 / 7) as u16,
                 ]);
             }
         }
-        SourceImage {
-            path: PathBuf::from("synthetic.png"),
-            width: 5,
-            height: 4,
-            pixels16,
-            embedded_icc: None,
-            was_16bit: true,
-        }
+        SourceImage::from_rgb16(PathBuf::from("synthetic.png"), 5, 4, pixels16, None, true)
     }
 
     #[test]

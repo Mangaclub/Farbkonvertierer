@@ -207,11 +207,12 @@ Große Bilder lassen sich nicht bei jeder Sliderbewegung in voller Auflösung
 rendern, ohne die Interaktivität zu verlieren. Der Viewer kombiniert daher zwei
 Ebenen:
 
-1. **Fit-Vorschau:** Das Quellbild wird einmalig (Lanczos3) auf eine Vorschaubasis
-   mit maximal 1100 px Kantenlänge herunterskaliert (`make_preview_base`). Die
-   65³-CMYK-LUT und die 33³-Ziel-LUT werden pro Einstellungssatz einmal gebaut und
-   in `PreviewLuts` gecacht; der Vollbild-Render nutzt diese LUTs und dauert bei
-   0,76 Mio. Pixeln etwa 85 ms (ICC-Engine).
+1. **Fit-Vorschau:** Das Quellbild wird einmalig mit dem parallelen Flächenfilter
+   (`resample_region`) auf eine Vorschaubasis mit maximal 1100 px Kantenlänge
+   herunterskaliert (`make_preview_base`). Die 65³-CMYK-LUT und die 33³-Ziel-LUT
+   werden pro Einstellungssatz einmal gebaut und in `PreviewLuts` gecacht; der
+   Vollbild-Render nutzt diese LUTs und dauert bei 0,76 Mio. Pixeln etwa 85 ms
+   (ICC-Engine).
 2. **Detail-Overlay:** Der Ansichtszustand besteht aus einem Zoomfaktor relativ zur
    Fit-Ansicht und einem normalisierten Bildmittelpunkt. Zoom und Mittelpunkt werden
    so geklemmt, dass das Bild die Canvas auf Achsen, die größer als der Viewport
@@ -224,7 +225,7 @@ Ebenen:
    * die Zieltexturgröße folgt der physischen Anzeigegröße des Ausschnitts,
      begrenzt auf 1600 px pro Achse und auf die Ausschnittsgröße selbst,
    * `resample_region` extrahiert den Ausschnitt mit parallelem Box-Flächenfilter
-     direkt aus dem 16-Bit-Quellpuffer (keine vollauflösende Zwischenallokation).
+     direkt aus dem kompakten 8- oder 16-Bit-Quellpuffer (keine vollauflösende Zwischenallokation).
      Ganzzahlige Partitionsgrenzen garantieren lückenlose Abdeckung; bei 1:1 ist
      die Abbildung eine exakte Kopie,
    * der Ausschnitt wird mit denselben gecachten LUTs konvertiert
@@ -250,8 +251,58 @@ Pixelkonvertierung des Details liegt in derselben Größenordnung wie ein
 Vollbild-Render (~0,9 Mio. Pixel mit gecachten LUTs).
 
 **Tests:** `resample_region_identity_and_area_average` prüft exakte 1:1-Kopien,
-Flächenmittelung und Klemmung; `zoom_center_is_clamped_to_image_bounds` und
+Flächenmittelung und Klemmung; `rgb8_source_roundtrips_and_downscales_exactly`
+prüft die kompakte RGB8-Speicherung, exakte Skalierung nach RGB16 und 8-Bit-
+Flächenmittelung; `zoom_center_is_clamped_to_image_bounds` und
 `anchored_zoom_keeps_pointer_target_fixed` prüfen die Ansichtstransformation.
+
+### 2.8 Große Druckbilder: kompakte Speicherung, Band-Streaming und BigTIFF
+
+Druckdaten sind häufig mehrere hundert Megapixel groß. Ein von Corel exportiertes
+RGB8-TIFF mit 24.120 × 24.735 px ist 1,79 GB groß (596.608.200 Pixel) und wurde
+vom 512-MiB-Standardlimit des `image`-Decoders abgewiesen. Drei Änderungen machen
+solche Dateien ohne Verlust an Farbgenauigkeit nutzbar:
+
+1. **Kompakte Quellspeicherung:** `SourceImage` hält 8-Bit-Quellen als flaches
+   RGB8 (`Vec<u8>`, 3 Bytes/Pixel) und 16-Bit-/Float-Quellen als flaches RGB16
+   (`Vec<u16>`, 6 Bytes/Pixel). Das Dekodieren nutzt `DynamicImage::into_rgb8()`
+   bzw. `into_rgb16()`, was bei RGB/RGBA gleicher Tiefe ohne Kopie bleibt; die
+   frühere bedingungslose RGB16-Konvertierung (samt kopiertem `Vec<[u16; 3]>`)
+   entfällt. Der Decoder läuft mit `ImageReader::no_limits()` statt der 512-MiB-
+   Grenze; EXIF-Orientierung und ICC-Extraktion bleiben unverändert. Die
+   Zugriffsmethoden (`pixel16`, `pixel_f32`, `pixel_u8_at`) liefern dieselben
+   Werte wie zuvor: 8-Bit-Wert `v` entspricht `v * 257` in RGB16 und `v / 255`
+   in Float.
+2. **Export in 2-MP-Bändern:** `export.rs` durchläuft die Quelle in horizontalen
+   Bändern von höchstens 2.097.152 Pixeln (`bands`). Jedes Band wird zu Float-RGB
+   expandiert, parallel nach CMYK8 oder CMYK16 konvertiert, in die Tintenstatistik
+   übernommen und sofort geschrieben:
+   * `CmykTiffWriter` streamt den CMYK-TIFF-Streifen (klassisches TIFF, solange
+     es unter 4 GiB passt);
+   * `PngStream` kapselt den `StreamWriter` der `png`-Crate, der Rohscanlines mit
+     konstantem Speicher annimmt – für Softproof-RGB und die vier Graustufenplatten;
+   * es ist nur ein Band (plus Proof-/Platten-Puffer) gleichzeitig aktiv; die
+     vollständig dekodierte Quelle bleibt für GUI/Detail-Viewer im RAM.
+   Oberhalb 4 GiB (z. B. 16-Bit-CMYK bei 596 MP = 4,77 GB) schreibt
+   `CmykTiffWriter` automatisch BigTIFF (Magic 43, 8-Byte-Offsets, `LONG8` für
+   Strip-Offsets/-Counts); klassische TIFFs behalten ihr bisheriges Tag-Layout.
+3. **Messung am 597-MP-Corel-TIFF (Windows-Release, 11 GB freier RAM):**
+   * Dekodieren + Vorschaubasis (1073 × 1100): Laden 0,9 s, Flächenvorschau 87 ms,
+     1200 × 800-Detailausschnitt 1,8 ms;
+   * CMYK-TIFF-Export 8 Bit (2,39 GB): 60,3 s Konvertierung, 69,6 s gesamt,
+     Spitzen-Arbeitsspeicher 1,95 GB;
+   * CMYK-TIFF 16 Bit als BigTIFF (4,78 GB): 59,7 s Konvertierung, 69,1 s gesamt,
+     Spitzen-Arbeitsspeicher 2,11 GB;
+   * beide Ausgabedateien wurden strukturell geprüft (Breite/Höhe, 4 Kanäle,
+     Photometric 5, Strip-Offset + Byteanzahl = Dateigröße; BigTIFF-Tags 273/279
+     mit Typ `LONG8`).
+
+**Tests:** `cmyk_bigtiff_has_long8_offsets_and_streams_pixels` prüft BigTIFF-Header,
+`LONG8`-Strip-Tags, ICC-Offset und gestreamte Pixelreihenfolge;
+`export_tiff_and_softproof_orders_pixels` deckt gestreamte TIFF-/PNG-/Platten-
+Ausgaben am synthetischen Bild ab; die klassischen TIFF-Tests in `tiff.rs`
+bestätigen das bisherige IFD-Layout. Zusätzlich wurde der Großbild-Export am
+597-MP-Bild sowie ein 6-MP-Multi-Band-PNG-/Platten-Export mit Pillow validiert.
 
 ## 3. Grenzen und Ausblick
 
@@ -270,6 +321,12 @@ Flächenmittelung und Klemmung; `zoom_center_is_clamped_to_image_bounds` und
   dargestellt; die Anzeige bewertet die gedruckte Farbe relativ zum Medium.
 * Kein PDF/X-Export, keine Sonderfarben, kein Mehrfarben-ICC (> 4 Kanäle), keine
   CMYK-Eingabefarbraumverwaltung (CMYK-Bilder werden vom Decoder nach RGB gewandelt).
+* Die dekodierte Quelle bleibt geöffnet im Speicher (~3 Bytes/Pixel RGB8, ~6 Bytes/Pixel
+  RGB16); das Laden sehr großer Dateien blockiert die GUI kurz, da synchron dekodiert
+  wird. Exporte laufen bandweise und benötigen daher Platz auf der Zielplatte
+  (CMYK32 = 4 Bytes/Pixel, CMYK64 = 8 Bytes/Pixel), kommen aber selbst bei 597 MP mit
+  ~2 GB Arbeitsspeicher aus. BigTIFF wird automatisch verwendet, sobald ein TIFF
+  größer als 4 GiB wird.
 * Mögliche nächste Schritte: spektrale Separation, ICC-v4-PRMG, CAM16-UCS als
   Vergleichsraum, neuronale Restfehlerkorrektur für sehr grobe Profile, PDF/X-4-
   Ausgabe mit OutputIntent.

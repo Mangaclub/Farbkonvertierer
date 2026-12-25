@@ -204,11 +204,12 @@ Local-MINDE from jumping to pure K.
 Large images cannot be previewed at full resolution on every slider move without
 losing interactivity. The viewer therefore combines two levels:
 
-1. **Fit preview:** the source is downsampled once (Lanczos3) to a preview base
-   with a maximum edge length of 1100 px (`make_preview_base`). The 65³ CMYK LUT
-   and 33³ target LUT are built from the converter once per settings change and
-   cached in `PreviewLuts`; the full preview render uses these LUTs and takes
-   roughly 85 ms for 0.76 M pixels (ICC engine).
+1. **Fit preview:** the source is downsampled once with the parallel area
+   filter (`resample_region`) to a preview base with a maximum edge length of
+   1100 px (`make_preview_base`). The 65³ CMYK LUT and 33³ target LUT are built
+   from the converter once per settings change and cached in `PreviewLuts`; the
+   full preview render uses these LUTs and takes roughly 85 ms for 0.76 M pixels
+   (ICC engine).
 2. **Detail overlay:** the view state is a zoom factor relative to fit plus a
    normalized image center. View center and zoom are clamped so the image always
    covers the canvas on axes that are larger than the viewport; wheel zoom keeps
@@ -221,8 +222,8 @@ losing interactivity. The viewer therefore combines two levels:
    * the target texture size follows the physical display size of that crop,
      capped at 1600 px on either axis and at the crop size itself,
    * `resample_region` extracts the crop with a parallel area-averaging box
-     filter directly from the 16-bit source buffer (no full-resolution
-     intermediate allocation). Integer partition bounds guarantee complete
+     filter directly from the compact 8-bit or 16-bit source buffer (no
+     full-resolution intermediate allocation). Integer partition bounds guarantee complete
      coverage without gaps; at 1:1 scale the mapping is an exact copy,
    * the crop is converted with the **same cached LUTs** (`render_preview_with_luts`);
      proof, original and auxiliary (plate/gamut/TAC) textures are produced for
@@ -246,8 +247,57 @@ detail conversion is in the same order as a full preview render (~0.9 M pixels
 with cached LUTs).
 
 **Tests:** `resample_region_identity_and_area_average` covers exact 1:1 copies,
-area averaging and clamping; `zoom_center_is_clamped_to_image_bounds` and
+area averaging and clamping; `rgb8_source_roundtrips_and_downscales_exactly`
+covers compact RGB8 storage, exact scaling to RGB16 and 8-bit area averaging;
+`zoom_center_is_clamped_to_image_bounds` and
 `anchored_zoom_keeps_pointer_target_fixed` cover the view transform.
+
+### 2.8 Large print images: compact storage, banded streaming and BigTIFF
+
+Print exports are often several hundred megapixels. A Corel-exported RGB8 TIFF
+at 24,120 × 24,735 px is 1.79 GB on disk (596,608,200 pixels) and was rejected
+by the image crate's default 512 MiB decoder allocation cap. Three changes make
+files of that size practical without sacrificing color accuracy:
+
+1. **Compact source storage:** `SourceImage` keeps 8-bit sources as flat RGB8
+   (`Vec<u8>`, 3 bytes/px) and 16-bit/float sources as flat RGB16 (`Vec<u16>`,
+   6 bytes/px). Decoding goes through `DynamicImage::into_rgb8()` /
+   `into_rgb16()`, which is zero-copy for RGB/RGBA bytes of the same depth; the
+   old unconditional conversion to RGB16 (and another copied `Vec<[u16; 3]>`)
+   is gone. The decoder runs with `ImageReader::no_limits()` instead of the
+   512 MiB cap, and EXIF orientation and embedded ICC extraction are unchanged.
+   Accessors (`pixel16`, `pixel_f32`, `pixel_u8_at`) present the same values as
+   before: 8-bit sample `v` maps to `v * 257` in RGB16 and `v / 255` in float.
+2. **Streaming exports in 2 MP bands:** `export.rs` walks the source in
+   horizontal bands of at most 2,097,152 pixels (`bands`). Each band is expanded
+   to float RGB, converted in parallel to CMYK8 or CMYK16, accumulated into the
+   ink statistics and written immediately:
+   * `CmykTiffWriter` streams the CMYK TIFF strip (classic TIFF when it fits
+     below 4 GiB);
+   * `PngStream` wraps `png`'s `StreamWriter`, which accepts raw scanlines with
+     constant memory, for soft-proof RGB and the four grayscale plates;
+   * only one band (plus its proof/plate scratch buffers) is live at a time;
+     the full decoded source remains in RAM for the GUI/detail viewer.
+   Above 4 GiB (for example 16-bit CMYK at 596 MP = 4.77 GB), `CmykTiffWriter`
+   writes BigTIFF (magic 43, 8-byte offsets, `LONG8` strip offsets/counts)
+   automatically; classic TIFF files keep their original tag layout.
+3. **Measured on the 597 MP Corel TIFF (Windows release build, 11 GB free RAM):**
+   * decode + preview base (1073 × 1100): load 0.9 s, area preview 87 ms,
+     1200 × 800 detail crop 1.8 ms;
+   * CMYK TIFF 8-bit export (2.39 GB): 60.3 s conversion, 69.6 s total, peak
+     working set 1.95 GB;
+   * CMYK TIFF 16-bit BigTIFF (4.78 GB): 59.7 s conversion, 69.1 s total, peak
+     working set 2.11 GB;
+   * both output files were structurally verified (width/height, 4 samples,
+     Photometric 5, strip offset + byte count = file size; BigTIFF tags 273/279
+     type `LONG8`).
+
+**Tests:** `cmyk_bigtiff_has_long8_offsets_and_streams_pixels` validates BigTIFF
+header, `LONG8` strip tags, ICC offset and streamed pixel order;
+`export_tiff_and_softproof_orders_pixels` covers streamed TIFF/PNG/plates on the
+synthetic image; `tiff.rs` classic-TIFF tests confirm the existing IFD layout.
+Large-image export was additionally exercised with the 597 MP file and a 6 MP
+multi-band PNG/plates export validated with Pillow.
 
 ## 3. Limitations and outlook
 
@@ -267,6 +317,11 @@ area averaging and clamping; `zoom_center_is_clamped_to_image_bounds` and
   display; the display evaluates the printed color relative to the medium.
 * No PDF/X export, no spot colors, no multi-channel ICC (> 4 channels), no CMYK
   input color space management (CMYK images are converted to RGB by the decoder).
+* The decoded source stays in memory while open (~3 bytes/px RGB8, ~6 bytes/px
+  RGB16); loading a very large file briefly blocks the GUI because decoding runs
+  synchronously. Exports stream in bands and therefore need output disk space
+  (CMYK32 = 4 bytes/px, CMYK64 = 8 bytes/px) but only ~2 GB working set even for
+  597 MP. BigTIFF is used automatically when a TIFF exceeds 4 GiB.
 * Possible next steps: spectral separation, ICC v4 PRMG, CAM16-UCS as comparison
   space, neural residual correction for very coarse profiles, PDF/X-4 output with
   output intent.

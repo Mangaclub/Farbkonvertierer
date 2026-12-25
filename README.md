@@ -36,10 +36,11 @@
 - **Color space inspector:** source RGB (16 bit), CMYK, OKLab/OKLCh (target and print), CIELAB D50, ΔE – exact per pixel under the cursor.
 - **Views:** Softproof, Split (Original | print simulation), Original, C/M/Y/K plates, Gamut warning, TAC heatmap.
 - **Zoom & pan for large images:** mouse wheel zoom around the cursor, drag to pan, `Fit` / `1:1` / `+` / `−` buttons, keyboard shortcuts and double-click to fit. A high-resolution detail renderer re-samples the visible source region at screen resolution and reuses the preview LUTs, so zooming into multi-megapixel images stays sharp.
-- **Export:** 16-bit and 8-bit CMYK TIFF (uncompressed, with embedded ICC profile), soft-proof PNG, four grayscale ink plates.
+- **Large images:** decoded sources are stored compactly (RGB8 at 3 bytes/px, RGB16 at 6 bytes/px) without the decoder's 512 MiB default limit; previews are downsampled with a parallel area filter and zoom detail is rendered only for the visible region. Exports stream in 2 MP bands, so a 597 MP TIFF (24,120 × 24,735 px) converts with ~2 GB peak RAM instead of tens of GB.
+- **Export:** 16-bit and 8-bit CMYK TIFF (uncompressed, with embedded ICC profile; automatically BigTIFF above 4 GiB), soft-proof PNG and four grayscale ink plates, all written incrementally with constant extra memory.
 - **Fast preview:** 65³ CMYK LUT (16-bit nodes, 2.1 MiB) with tetrahedral interpolation; exports compute exact per-pixel values. 1100 px preview refreshed in ~85 ms for 0.76 M pixels; detail regions render from the full-resolution source.
 - **Headless CLI** for conversion, analysis, benchmarking and presets.
-- **Tested:** 36 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, TIFF tags, export order, CLI names, region resampling, zoom clamping) plus one end-to-end CLI test.
+- **Tested:** 38 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, classic TIFF/BigTIFF tags, RGB8 storage/resampling, export order, CLI names, zoom clamping) plus one end-to-end CLI test.
 
 ## Installation
 
@@ -263,7 +264,7 @@ farbkonvertierer analyze foto.jpg --json --samples 100000 > analysis.json
 
 - **PSO Coated v3 (FOGRA51)**, **PSO Uncoated v3 (FOGRA52)** and **eciCMYK v2 (FOGRA53)** are © European Color Initiative (ECI), <https://eci.org>, and were obtained from there. They are bundled unmodified as reference printing conditions; for production printing, load the profile measured for your actual process. See [assets/profiles/README.md](assets/profiles/README.md).
 - **moxcms** (pure Rust ICC color management, BSD-3-Clause OR Apache-2.0): <https://github.com/awxkee/moxcms>.
-- **eframe/egui** (MIT OR Apache-2.0), **image**, **rayon**, **rfd**, **clap**, **serde**.
+- **eframe/egui** (MIT OR Apache-2.0), **image**, **png**, **rayon**, **rfd**, **clap**, **serde**.
 - The code of this project is licensed under the MIT License (see [LICENSE](LICENSE)).
 
 ## Project structure
@@ -277,9 +278,9 @@ src/
   lut.rs         CmykLut (16-bit, integer 8-bit path) + FloatLut3, tetrahedral interpolation
   preview.rs     Preview renderer: reusable LUTs, batch soft proof, streaming metrics
   metrics.rs     Stats + histogram percentiles
-  export.rs      Full-frame conversion, TIFF/PNG/plates export, exact analysis
-  tiff.rs        TIFF 6.0 writer for CMYK 8/16-bit with ICC tag
-  image_io.rs    Decoder, EXIF orientation, ICC extraction, downsampling, area resampling, demo image
+  export.rs      Banded conversion, streaming TIFF/PNG/plates export, exact analysis
+  tiff.rs        Streaming TIFF 6.0 / BigTIFF writer for CMYK 8/16-bit with ICC tag
+  image_io.rs    Decoder with compact RGB8/RGB16 storage, EXIF orientation, ICC extraction, area resampling, streaming PNG, demo image
   benchmark.rs   Reproducible method and LUT comparison
   gui.rs         eframe/egui UI incl. gradient sliders, zoom/pan viewer, detail rendering, inspector
   cli.rs         Clap CLI (convert, analyze, benchmark, profiles)
@@ -305,9 +306,10 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-- 36 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, TAC limit, GCR fidelity, TIFF tags/ICC embedding, export order, region resampling and zoom clamping.
+- 38 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, RGB8 storage/resampling, export order, region resampling and zoom clamping.
 - TIFF validation with Pillow/ImageCms: mode `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, embedded ICC profile (PSO Coated/Uncoated/eciCMYK), loaded with `ImageCms.ImageCmsProfile`.
 - CLI and GUI export tested with the sample image (16-bit CMYK TIFF, soft-proof PNG, four plates; GUI export in a background thread). GUI zoom/pan, 1:1 detail rendering, split divider and zoomed plate views verified interactively.
+- Large-image regression test: a Corel-exported 24,120 × 24,735 px RGB8 TIFF (1.79 GB, 596,608,200 px) opens, analyzes and exports; 8-bit CMYK TIFF (2.39 GB) and 16-bit BigTIFF (4.78 GB) both completed in ~70 s with ~2.1 GB peak working set, and preview/detail resampling took 87 ms / 1.8 ms.
 
 ## Contributing
 
@@ -330,6 +332,7 @@ Changes to color math, gamut mapping or GCR should come with a matching benchmar
 - Absolute-intent soft proof does not simulate paper white; the display is evaluated relative to the medium.
 - BPC is an approximated affine XYZ compensation, not bit-identical to Little CMS.
 - The full-frame preview render (~85–150 ms at 0.76 M pixels; GCR engine somewhat more) runs on the UI thread; interaction stays smooth via throttling, and detail renders for zoomed regions use cached LUTs. Very large batches should go through the CLI or background export.
+- A decoded source stays in RAM while it is open (~3 bytes/px for RGB8, ~6 bytes/px for RGB16; a 597 MP RGB8 TIFF needs ~1.8 GB). Loading itself runs on the UI thread and briefly blocks the window on such files; exports stream in bands but still need temporary disk space for the output (CMYK32 is 4 bytes/px, CMYK64 is 8 bytes/px).
 
 ## Further documentation
 
