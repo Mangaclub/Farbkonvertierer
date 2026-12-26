@@ -390,8 +390,8 @@ built-in template, CLI preset resolution and user overrides.
   a custom profile name ("Custom" otherwise).
 * **Page geometry:** `PageInfo` derives trim and media dimensions from the
   pixel size and DPI (`pixels / dpi`, converted to mm/cm/in/pt). With bleed
-  > 0, `bleed_px = round(bleed_mm / 25.4 * dpi)` pixels are added on every
-  side; the edge pixels are replicated into the bleed so the image covers the
+  > 0, `bleed_px = ceil(bleed_mm / 25.4 * dpi)` pixels are added on every
+  side (at least the requested bleed); the edge pixels are replicated into the bleed so the image covers the
   full media box. `MediaBox` is the media size, `BleedBox` equals media and
   `TrimBox` marks the exact source image area; with bleed 0 the `BleedBox` is
   omitted. `PageInfo::compute` rejects non-positive dimensions, DPI outside
@@ -405,7 +405,7 @@ built-in template, CLI preset resolution and user overrides.
 * **Verification:** all five standards were generated with the CLI for the
   demo image and parsed strictly with pypdf: header 1.3/1.4/1.6, Info/XMP
   identifications, `FOGRA51` OutputIntent with 2,195,228-byte `/N 4` ICC,
-  boxes, 8,938,600 decompressed image bytes for 1,870 × 1,195 × 4, and edge
+  boxes, 8,963,136 decompressed image bytes for 1,872 × 1,197 × 4, and edge
   bleed replication at all four sides were confirmed.
 
 **Tests:** `pdf::tests::standards_map_to_versions_and_identifiers`,

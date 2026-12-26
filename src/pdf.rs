@@ -191,7 +191,7 @@ impl PageInfo {
             bail!("Bleed is too large for the selected resolution");
         }
         let bleed_px = if bleed_mm > 0.0 {
-            bleed_px_f.round().max(1.0) as u32
+            bleed_px_f.ceil().max(1.0) as u32
         } else {
             0
         };
@@ -744,18 +744,18 @@ mod tests {
     fn page_info_reports_common_units_and_bleed() {
         let page = PageInfo::compute(1800, 1125, 300.0, 3.0).unwrap();
         assert_eq!(page.trim_px, [1800, 1125]);
-        assert_eq!(page.bleed_px, 35);
-        assert!((page.effective_bleed_mm - 2.9633).abs() < 0.01);
-        assert_eq!(page.media_px, [1870, 1195]);
+        assert_eq!(page.bleed_px, 36);
+        assert!((page.effective_bleed_mm - 3.048).abs() < 0.01);
+        assert_eq!(page.media_px, [1872, 1197]);
         assert!((page.trim_mm[0] - 152.4).abs() < 0.01);
         assert!((page.trim_cm[0] - 15.24).abs() < 0.01);
         assert!((page.trim_in[0] - 6.0).abs() < 0.001);
         assert!((page.trim_pt[0] - 432.0).abs() < 0.01);
-        assert!((page.media_mm[0] - 158.3267).abs() < 0.02);
-        assert!((page.media_pt[0] - 448.8).abs() < 0.05);
+        assert!((page.media_mm[0] - 158.496).abs() < 0.02);
+        assert!((page.media_pt[0] - 449.28).abs() < 0.05);
         let trim = page.trim_box_pt();
-        assert!((trim[0] - 8.4).abs() < 0.02);
-        assert!((trim[2] - (8.4 + 432.0)).abs() < 0.05);
+        assert!((trim[0] - 8.64).abs() < 0.02);
+        assert!((trim[2] - (8.64 + 432.0)).abs() < 0.05);
 
         let none = PageInfo::compute(100, 100, 72.0, 0.0).unwrap();
         assert_eq!(none.bleed_px, 0);

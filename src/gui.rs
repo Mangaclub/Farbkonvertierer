@@ -2760,7 +2760,7 @@ impl App {
                                 ui,
                                 "Bleed",
                                 &format!(
-                                    "{:.1} mm · {} px each side",
+                                    "{:.2} mm · {} px each side",
                                     page.effective_bleed_mm, page.bleed_px
                                 ),
                             );

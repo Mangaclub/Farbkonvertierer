@@ -402,8 +402,8 @@ eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
   erkannten FOGRA-Code ("Custom" sonst).
 * **Seitengeometrie:** `PageInfo` berechnet End- und Medienformat aus
   Pixelgröße und DPI (`Pixel / dpi`, umgerechnet in mm/cm/Zoll/pt). Bei
-  Beschnitt > 0 werden `bleed_px = round(bleed_mm / 25,4 * dpi)` Pixel pro
-  Seite ergänzt; die Randpixel werden in den Beschnitt wiederholt, sodass das
+  Beschnitt > 0 werden `bleed_px = ceil(bleed_mm / 25,4 * dpi)` Pixel pro
+  Seite ergänzt (mindestens der gewünschte Beschnitt); die Randpixel werden in den Beschnitt wiederholt, sodass das
   Motiv die gesamte MediaBox bedeckt. `MediaBox` ist das Medienformat,
   `BleedBox` entspricht Media und `TrimBox` markiert das exakte Quellbild; bei
   Beschnitt 0 entfällt `BleedBox`. `PageInfo::compute` lehnt nicht-positive
@@ -418,7 +418,7 @@ eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
 * **Verifikation:** Alle fünf Standards wurden per CLI mit dem Demo-Bild
   erzeugt und mit pypdf strikt geparst: Header 1.3/1.4/1.6, Info-/XMP-
   Identifikation, `FOGRA51`-OutputIntent mit 2.195.228-Byte-`/N 4`-ICC, Boxen,
-  8.938.600 dekomprimierte Bildbytes für 1.870 × 1.195 × 4 sowie
+  8.963.136 dekomprimierte Bildbytes für 1.872 × 1.197 × 4 sowie
   Beschnitt-Randwiederholung an allen vier Seiten bestätigt.
 
 **Tests:** `pdf::tests::standards_map_to_versions_and_identifiers`,

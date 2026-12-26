@@ -642,16 +642,16 @@ mod tests {
         assert_eq!(out.standard, PdfStandard::PdfX4);
         assert_eq!(out.info.bits, 8);
         assert_eq!(out.page.trim_px, [5, 4]);
-        assert_eq!(out.page.bleed_px, 35);
-        assert_eq!(out.page.media_px, [75, 74]);
+        assert_eq!(out.page.bleed_px, 36);
+        assert_eq!(out.page.media_px, [77, 76]);
         assert!(out.info.ink.max_tac_pct <= 300.1);
 
         let bytes = std::fs::read(&path).unwrap();
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.starts_with("%PDF-1.6\n"));
-        assert!(text.contains("/MediaBox [0 0 18 17.76]"));
-        assert!(text.contains("/TrimBox [8.4 8.4 9.6 9.36]"));
-        assert!(text.contains("/BleedBox [0 0 18 17.76]"));
+        assert!(text.contains("/MediaBox [0 0 18.48 18.24]"));
+        assert!(text.contains("/TrimBox [8.64 8.64 9.84 9.6]"));
+        assert!(text.contains("/BleedBox [0 0 18.48 18.24]"));
         assert!(text.contains("/ColorSpace /DeviceCMYK"));
         assert!(text.contains("/BitsPerComponent 8"));
         assert!(text.contains("/OutputConditionIdentifier (FOGRA51)"));
@@ -712,20 +712,20 @@ mod tests {
         let mut decoder = ZlibDecoder::new(compressed);
         let mut pixels = Vec::new();
         decoder.read_to_end(&mut pixels).unwrap();
-        assert_eq!(pixels.len(), 75 * 74 * 4);
+        assert_eq!(pixels.len(), 77 * 76 * 4);
         let (source, _) = convert_full_cmyk8(&conv, &img);
         let at = |x: usize, y: usize| -> [u8; 4] {
-            let i = (y * 75 + x) * 4;
+            let i = (y * 77 + x) * 4;
             [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
         };
         assert_eq!(at(0, 0), source[0]);
-        assert_eq!(at(34, 0), source[0]);
         assert_eq!(at(35, 0), source[0]);
-        assert_eq!(at(39, 0), source[4]);
+        assert_eq!(at(36, 0), source[0]);
         assert_eq!(at(40, 0), source[4]);
-        assert_eq!(at(74, 0), source[4]);
-        assert_eq!(at(0, 73), source[15]);
-        assert_eq!(at(74, 73), source[19]);
+        assert_eq!(at(41, 0), source[4]);
+        assert_eq!(at(76, 0), source[4]);
+        assert_eq!(at(0, 75), source[15]);
+        assert_eq!(at(76, 75), source[19]);
         let _ = std::fs::remove_file(&path);
 
         let x1a = dir.join("x1a.pdf");
