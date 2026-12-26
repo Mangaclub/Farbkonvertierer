@@ -1,6 +1,6 @@
 [package]
 name = "farbkonvertierer"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "ICC color-faithful RGB to CMYK converter with OKLCh gamut mapping, 3D LUT and selective color sliders"
 license = "MIT"
@@ -13,6 +13,7 @@ categories = ["multimedia::images", "graphics"]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 eframe = "0.31"
+flate2 = "1"
 image = "0.25.10"
 moxcms = { version = "0.9.3", features = ["any_to_any"] }
 png = "0.18.1"

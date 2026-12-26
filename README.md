@@ -29,6 +29,10 @@
 
 ![Built-in max-fidelity template](docs/screenshot_template.png)
 
+**Print & PDF output** – print resolution, bleed, PDF/X standard and trim/media sizes in pixels, mm, cm, inch and points; `Export PDF (PDF/X-4)…` writes the print-ready file:
+
+![Print & PDF output panel](docs/screenshot_pdf.png)
+
 ## Highlights
 
 - **ICC-based separation** with PSO Coated v3 (FOGRA51), PSO Uncoated v3 (FOGRA52) and eciCMYK v2 (FOGRA53), plus custom input/output `.icc` profiles.
@@ -44,10 +48,11 @@
 - **Views:** Softproof, Split (Original | print simulation), Original, C/M/Y/K plates, Gamut warning, TAC heatmap.
 - **Zoom & pan for large images:** mouse wheel zoom around the cursor, drag to pan, `Fit` / `1:1` / `+` / `−` buttons, keyboard shortcuts and double-click to fit. A high-resolution detail renderer re-samples the visible source region at screen resolution and reuses the preview LUTs, so zooming into multi-megapixel images stays sharp.
 - **Large images:** decoded sources are stored compactly (RGB8 at 3 bytes/px, RGB16 at 6 bytes/px) without the decoder's 512 MiB default limit; previews are downsampled with a parallel area filter and zoom detail is rendered only for the visible region. Exports stream in 2 MP bands, so a 597 MP TIFF (24,120 × 24,735 px) converts with ~2 GB peak RAM instead of tens of GB.
-- **Export:** 16-bit and 8-bit CMYK TIFF (uncompressed, with embedded ICC profile; automatically BigTIFF above 4 GiB), soft-proof PNG and four grayscale ink plates, all written incrementally with constant extra memory.
+- **Export:** 16-bit and 8-bit CMYK TIFF (uncompressed, with embedded ICC profile; automatically BigTIFF above 4 GiB), **print-ready PDF/X** (PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2002, PDF/X-3:2003, PDF/X-4) with embedded output intent, TrimBox/BleedBox, selectable bleed and print resolution, soft-proof PNG and four grayscale ink plates, all written incrementally with constant extra memory.
+- **Print geometry:** pick print resolution (default 300 dpi) and bleed (default 3 mm); the app shows the image size in **pixels, mm, cm, inches and points** for trim and media (image + bleed) dimensions. Bleed is filled by replicating the edge pixels, so the artwork extends beyond the trim box without resampling.
 - **Fast preview:** 65³ CMYK LUT (16-bit nodes, 2.1 MiB) with tetrahedral interpolation; exports compute exact per-pixel values. 1100 px preview refreshed in ~85 ms for 0.76 M pixels; detail regions render from the full-resolution source.
 - **Headless CLI** for conversion, analysis, benchmarking and presets.
-- **Tested:** 49 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, spot weights/gradient neighbors, per-spot CMYK shifts, template round-trip, classic TIFF/BigTIFF tags, RGB8 storage/resampling, export order, CLI names, zoom clamping, built-in max-fidelity template, user override and CLI preset resolution) plus one end-to-end CLI test.
+- **Tested:** 55 unit tests (color math, CIEDE2000 reference pairs, tetrahedral interpolation, BPC/gamut mapping, GCR solver, TAC, spot weights/gradient neighbors, per-spot CMYK shifts, template round-trip, classic TIFF/BigTIFF tags, PDF/X identification/boxes/XMP/output intent and bleed edge replication, RGB8 storage/resampling, export order, CLI names, zoom clamping, built-in max-fidelity template, user override and CLI preset resolution) plus one end-to-end CLI test.
 
 ## Installation
 
@@ -113,6 +118,9 @@ cargo run --release -- analyze assets\sample.png --blue-hue 8 --blue-chroma 15
 # Export a 16-bit CMYK TIFF with embedded ICC profile
 cargo run --release -- convert assets\sample.png -o out_CMYK_16bit.tif --bits 16 --blue-hue 8 --blue-chroma 15
 
+# Print-ready PDF/X-4 with 300 dpi and 3 mm bleed
+cargo run --release -- convert assets\sample.png -o druck_PDFX4.pdf --format pdf --pdf-standard pdfx-4 --dpi 300 --bleed-mm 3
+
 # Soft-proof PNG and ink plates
 cargo run --release -- convert assets\sample.png -o softproof.png
 cargo run --release -- convert assets\sample.png -o plates --format plates --bits 8
@@ -130,7 +138,7 @@ The release binary is located at `target\release\farbkonvertierer.exe` (Windows)
 
 The interface is split into three areas:
 
-- **Left – controls:** templates, profiles, engine/intent/gamut, selective color correction, spot color calibration, black generation (GCR), TAC and ink shifts. All sliders are gradient sliders with a numeric field, reset arrow and double-click reset; the gradients show directly where the slider moves the color.
+- **Left – controls:** templates, profiles, engine/intent/gamut, selective color correction, spot color calibration, black generation (GCR), TAC and ink shifts, and **Print & PDF output** (resolution, bleed, PDF/X standard, size in pixels/mm/cm/inch/pt). All sliders are gradient sliders with a numeric field, reset arrow and double-click reset; the gradients show directly where the slider moves the color.
 - **Center – preview:** switchable views (Softproof, Split, Original, C, M, Y, K, Gamut, TAC) with a zoom toolbar and the `Pick color` eyedropper above the canvas. The split divider can be dragged; hovering over the image shows a crosshair; right-click pins a measurement point.
 - **Right – measurement:** preview metrics (ΔE2000 mean/P95/max, ΔEOK mean, gamut share, TAC max/mean), color space inspector with source/soft-proof swatches, CMYK bars, pinned measurement points and method summary.
 
@@ -139,7 +147,8 @@ The interface is split into three areas:
 | Action | Effect |
 |---|---|
 | **Open image** / Ctrl+O / drop a file onto the window | Loads PNG, JPEG, WebP, TIFF, BMP, GIF; EXIF orientation and embedded ICC are honored. |
-| **Export ▾** | CMYK TIFF 16/8-bit with ICC, soft-proof PNG, four ink plates. Runs in the background with status in the footer. |
+| **Export ▾** | CMYK TIFF 16/8-bit with ICC, print-ready PDF/X (selected standard, 300 dpi default, 3 mm bleed default), soft-proof PNG, four ink plates. Runs in the background with status in the footer. |
+| **Print & PDF output** | Set print resolution, bleed per side and the PDF/X standard (PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2002, PDF/X-3:2003, PDF/X-4). The panel lists trim and media (image + bleed) sizes in pixels, mm, cm, inch and points; `Export PDF (…)` writes the print-ready file. |
 | **Drag slider** | Live preview: throttled while dragging (~350 ms), immediate after release. The full preview takes ~85 ms for 0.76 M preview pixels (1100 px edge length). |
 | **Double-click control / ↺** | Resets the individual control. |
 | **Reset sliders** | Resets hue, GCR, TAC and ink controls to defaults (engine/profile stay). |
@@ -172,6 +181,24 @@ The narrow chroma window keeps normal in-gamut blues and greens (C ≤ 0.10) unt
 | Demo image, saturated blues (n=66,017) | 0.884 | 0.949 | **0.921** |
 
 CLI: `farbkonvertierer convert input.tif --preset "PSO Coated v3 · Max Fidelity (Green & Blue)" ...` (the sanitized file name `PSO Coated v3 _ Max Fidelity (Green _ Blue)` is also accepted).
+
+### Print-ready PDF/X export
+
+The **Print & PDF output** panel and the Export menu write a single-page PDF/X with the converted CMYK image and the selected output profile embedded as **PDF/X output intent** (`/DestOutputProfile`, `/N 4`, FOGRA51/52/59 or a custom profile). Supported standards:
+
+| Standard | PDF version | Identification | Notes |
+|---|---|---|---|
+| PDF/X-1a:2001 | 1.3 | Info `PDF/X-1:2001` + `PDF/X-1a:2001` | CMYK only, legacy RIPs |
+| PDF/X-1a:2003 | 1.4 | Info + XMP | CMYK only, widely accepted |
+| PDF/X-3:2002 | 1.3 | Info `PDF/X-3:2002` | Color-managed CMYK |
+| PDF/X-3:2003 | 1.4 | Info + XMP | Color-managed CMYK |
+| PDF/X-4 | 1.6 | XMP `pdfxid:GTS_PDFXVersion` = `PDF/X-4` | Default; modern color management |
+
+- **Bleed:** set per side in mm (default 3 mm). The edge pixels are replicated into the bleed, `MediaBox` covers image + bleed, `BleedBox` equals media and `TrimBox` marks the exact image area. With bleed 0, `BleedBox` is omitted and trim equals media.
+- **Print resolution:** default 300 dpi; physical size is `pixels / dpi`. The panel and the CLI report show both trim and media dimensions in pixels, mm, cm, inches and points.
+- **Image encoding:** 8-bit `DeviceCMYK` with FlateDecode; the PDF header follows the selected standard (1.3/1.4/1.6), and the whole stream is written band-wise without a full-frame buffer.
+- **Document metadata:** title (source file name or `--pdf-title`), creator/producer, creation/modification date, `Trapped /False`, and XMP metadata for PDF 1.4+ standards.
+- **CLI:** `convert input.png -o print.pdf --format pdf --pdf-standard pdfx-4 --dpi 300 --bleed-mm 3 --pdf-title "Job 1234"`. `--format auto` also selects PDF by `.pdf` extension. The `--report` JSON includes the `pdf` block with the standard and all page dimensions.
 
 ### Zoom & pan for large images
 
@@ -208,7 +235,7 @@ Separation:  ICC B2A (relative + BPC)  |  GCR optimization (K curve + Gauss-Newt
         ▼
 TAC limit + C/M/Y/K shifts
         │
-        ├──► exact export: 16/8-bit CMYK TIFF + ICC | soft-proof PNG | ink plates
+        ├──► exact export: 16/8-bit CMYK TIFF + ICC | PDF/X (PDF/X-1a/3/4) | soft-proof PNG | ink plates
         └──► preview: 65³ CMYK LUT + 33³ target LUT (tetrahedral) → A2B soft proof → sRGB
 ```
 
@@ -249,8 +276,10 @@ Maximum errors occur at steep gamut boundaries (e.g. vivid yellow). The preview 
 ```text
 farbkonvertierer [COMMAND]
 
-convert <INPUT> -o <OUTPUT> [--format auto|tiff|softproof|plates] [--bits 8|16]
-        [--dpi 300] [--report report.json] [--samples 65536] [COMMON]
+convert <INPUT> -o <OUTPUT> [--format auto|tiff|pdf|softproof|plates] [--bits 8|16]
+        [--dpi 300] [--pdf-standard pdfx-1a-2001|pdfx-1a-2003|pdfx-3-2002|pdfx-3-2003|pdfx-4]
+        [--bleed-mm 3] [--pdf-title TITLE]
+        [--report report.json] [--samples 65536] [COMMON]
 analyze <INPUT> [--samples 65536] [--json] [COMMON]
 benchmark [--profile pso-coated-v3] [--json]
 profiles
@@ -312,8 +341,9 @@ src/
   lut.rs         CmykLut (16-bit, integer 8-bit path) + FloatLut3, tetrahedral interpolation
   preview.rs     Preview renderer: reusable LUTs, batch soft proof, streaming metrics
   metrics.rs     Stats + histogram percentiles
-  export.rs      Banded conversion, streaming TIFF/PNG/plates export, exact analysis
+  export.rs      Banded conversion, streaming TIFF/PDF/X/PNG/plates export, exact analysis
   tiff.rs        Streaming TIFF 6.0 / BigTIFF writer for CMYK 8/16-bit with ICC tag
+  pdf.rs         Streaming PDF/X writer (PDF/X-1a/3/4, output intent, bleed boxes, XMP)
   image_io.rs    Decoder with compact RGB8/RGB16 storage, EXIF orientation, ICC extraction, area resampling, streaming PNG, demo image
   benchmark.rs   Reproducible method and LUT comparison
   gui.rs         eframe/egui UI incl. gradient sliders, zoom/pan viewer, detail rendering, inspector
@@ -327,7 +357,7 @@ docs/
   research.md    Research, algorithms, benchmarks, sources (English)
   forschung.md   Original German research notes
   cross-build.md Notes on cross-compiling Linux/macOS binaries from Windows
-  screenshot.png, screenshot_blau.png, screenshot_zoom.png, screenshot_template.png  GUI screenshots
+  screenshot.png, screenshot_blau.png, screenshot_zoom.png, screenshot_template.png, screenshot_pdf.png  GUI screenshots
 tests/
   cli_smoke.rs   End-to-end CLI test
 tools/make_sample.py  Reproducible demo image generator
@@ -341,9 +371,10 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-- 49 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, spot calibration weights/neighbor matching, per-spot CMYK channel shifts/clamping, template round-trip and preset compatibility, built-in max-fidelity template, user override and CLI preset resolution, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, RGB8 storage/resampling, export order, region resampling and zoom clamping.
+- 55 unit tests + 1 CLI integration test (`tests/cli_smoke.rs`), including OKLab reference values, CIEDE2000 per Sharma et al., tetrahedral interpolation (exact for linear functions), exact corner nodes, Local-MINDE residual ≤ JND, blue slider vs. red, spot calibration weights/neighbor matching, per-spot CMYK channel shifts/clamping, template round-trip and preset compatibility, built-in max-fidelity template, user override and CLI preset resolution, TAC limit, GCR fidelity, classic TIFF and BigTIFF tags/ICC embedding, PDF/X headers/identification/XMP/output intent/boxes and bleed edge replication, RGB8 storage/resampling, export order, region resampling and zoom clamping.
 - TIFF validation with Pillow/ImageCms: mode `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, embedded ICC profile (PSO Coated/Uncoated/eciCMYK), loaded with `ImageCms.ImageCmsProfile`.
-- CLI and GUI export tested with the sample image (16-bit CMYK TIFF, soft-proof PNG, four plates; GUI export in a background thread). GUI zoom/pan, 1:1 detail rendering, split divider and zoomed plate views verified interactively.
+- PDF/X validation with pypdf: all five standards parse strictly; headers 1.3/1.4/1.6, Info/XMP identifications, `FOGRA51` output intent with embedded ICC (`/N 4`), `MediaBox`/`TrimBox`/`BleedBox`, 8-bit `DeviceCMYK` image data and edge-replicated bleed were verified on the demo image.
+- CLI and GUI export tested with the sample image (16-bit CMYK TIFF, PDF/X-4 with bleed, soft-proof PNG, four plates; GUI export in a background thread). GUI zoom/pan, 1:1 detail rendering, split divider and zoomed plate views verified interactively.
 - Large-image regression test: a Corel-exported 24,120 × 24,735 px RGB8 TIFF (1.79 GB, 596,608,200 px) opens, analyzes and exports; 8-bit CMYK TIFF (2.39 GB) and 16-bit BigTIFF (4.78 GB) both completed in ~70 s with ~2.1 GB peak working set, and preview/detail resampling took 87 ms / 1.8 ms.
 - GUI feature checks: right-click pin marker and pinned inspector values, eyedropper color picking, spot hue correction (+23° on a picked dark blue) with lighter/darker neighbor gradient, direct spot CMYK shifts (C +35 pp / M −40 pp, picked-color readout updated from 96/77/15/53 % to 100/37/15/53 %), template save/load via the UI and JSON files, and loading the built-in PSO Coated v3 Max Fidelity template (profiles, spots and slider values verified).
 
@@ -362,7 +393,7 @@ Changes to color math, gamut mapping or GCR should come with a matching benchmar
 ## Known limitations
 
 - Standard profiles do not replace individual press calibration; paper/process must match the profile.
-- No spectral model, no spot colors, no PDF/X export, no multi-channel ICC.
+- No spectral model, no spot colors, no multi-channel ICC. PDF/X output is a single full-bleed RGB-derived image per page (no vector text/marks); page sizes above the PDF/X-1/3 page limit (approx. 5080 mm) need a smaller resolution or separate imposition.
 - The preview uses a 65³ LUT approximation (mean error ~0.15 pp); for color-critical individual colors the inspector and exports are exact. Zoomed detail regions use the same LUTs rendered from the full-resolution source.
 - CMYK input images are converted to RGB by the decoder and not managed as a CMYK source space.
 - Absolute-intent soft proof does not simulate paper white; the display is evaluated relative to the medium.

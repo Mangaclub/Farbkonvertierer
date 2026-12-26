@@ -20,6 +20,7 @@ pub mod gui;
 pub mod image_io;
 pub mod lut;
 pub mod metrics;
+pub mod pdf;
 pub mod preview;
 pub mod profiles;
 pub mod settings;

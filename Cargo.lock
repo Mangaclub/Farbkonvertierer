@@ -1318,11 +1318,12 @@ dependencies = [
 
 [[package]]
 name = "farbkonvertierer"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
  "eframe",
+ "flate2",
  "image",
  "moxcms 0.9.3",
  "png",

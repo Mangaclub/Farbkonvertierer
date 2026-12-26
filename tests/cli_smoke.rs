@@ -66,3 +66,61 @@ fn cli_converts_tiff_with_sliders_and_reports_json() {
     let _ = std::fs::remove_file(&out);
     let _ = std::fs::remove_dir(&dir);
 }
+
+#[test]
+fn cli_exports_print_ready_pdfx_with_report() {
+    let dir = std::env::temp_dir().join(format!("farbkonvertierer-cli-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("print.pdf");
+    let report_path = dir.join("report.json");
+    let result = Command::new(bin())
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "convert",
+            "assets/sample.png",
+            "-o",
+            out.to_str().unwrap(),
+            "--format",
+            "pdf",
+            "--pdf-standard",
+            "pdfx-1a-2003",
+            "--dpi",
+            "72",
+            "--bleed-mm",
+            "2",
+            "--pdf-title",
+            "Print job",
+            "--report",
+            report_path.to_str().unwrap(),
+            "--samples",
+            "256",
+        ])
+        .output()
+        .expect("PDF-CLI konnte nicht gestartet werden");
+    assert!(
+        result.status.success(),
+        "PDF-Export fehlgeschlagen:\n{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(bytes.starts_with(b"%PDF-1.4\n"));
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/GTS_PDFXVersion (PDF/X-1:2003)"));
+    assert!(text.contains("/GTS_PDFXConformance (PDF/X-1a:2003)"));
+    assert!(text.contains("/OutputConditionIdentifier (FOGRA51)"));
+    assert!(text.contains("/BleedBox"));
+    assert!(text.contains("/ColorSpace /DeviceCMYK"));
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report_path).unwrap()).unwrap();
+    assert_eq!(report["pdf"]["standard"], "PDF/X-1a:2003");
+    assert_eq!(report["pdf"]["page"]["trim_px"][0], 1800);
+    assert_eq!(report["pdf"]["page"]["trim_px"][1], 1125);
+    assert!(report["pdf"]["page"]["bleed_px"].as_u64().unwrap() > 0);
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("PDF:         PDF/X-1a:2003"));
+    assert!(stdout.contains("Trim:"));
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&report_path);
+    let _ = std::fs::remove_dir(&dir);
+}

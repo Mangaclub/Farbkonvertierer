@@ -375,6 +375,47 @@ neighbor gradients, CMYK channel shifts, clamping and the converter path;
 `user_template_overrides_builtin_with_same_name` cover persistence, the
 built-in template, CLI preset resolution and user overrides.
 
+### 2.10 Print-ready PDF/X export, bleed and print dimensions
+
+* **Standards:** `PdfStandard` covers PDF/X-1a:2001 (PDF 1.3), PDF/X-1a:2003
+  (PDF 1.4), PDF/X-3:2002 (1.3), PDF/X-3:2003 (1.4) and PDF/X-4 (1.6). The
+  header version, `GTS_PDFXVersion`/`GTS_PDFXConformance` Info entries (for
+  X-1a/X-3), XMP `pdfxid:GTS_PDFXVersion` (PDF 1.4+ and required for PDF/X-4)
+  and `Trapped /False` follow the selected standard.
+* **Colour:** the page contains one 8-bit `DeviceCMYK` image XObject compressed
+  with FlateDecode (row-wise streaming, constant memory). The output profile
+  bytes are embedded as an ICC stream (`/N 4`) referenced by an `OutputIntent`
+  (`/S /GTS_PDFX`) with `OutputConditionIdentifier` FOGRA51 (PSO Coated v3),
+  FOGRA52 (PSO Uncoated v3), FOGRA59 (eciCMYK v2) or a FOGRA code detected in
+  a custom profile name ("Custom" otherwise).
+* **Page geometry:** `PageInfo` derives trim and media dimensions from the
+  pixel size and DPI (`pixels / dpi`, converted to mm/cm/in/pt). With bleed
+  > 0, `bleed_px = round(bleed_mm / 25.4 * dpi)` pixels are added on every
+  side; the edge pixels are replicated into the bleed so the image covers the
+  full media box. `MediaBox` is the media size, `BleedBox` equals media and
+  `TrimBox` marks the exact source image area; with bleed 0 the `BleedBox` is
+  omitted. `PageInfo::compute` rejects non-positive dimensions, DPI outside
+  1–10000 and bleed outside 0–50 mm and reports overflow.
+* **PDF structure:** a minimal hand-written PDF with catalogue, page tree,
+  single page, content stream (`q W 0 0 H 0 0 cm /Im0 Do Q`), indirect stream
+  lengths, output intent, Info dictionary, optional XMP metadata, a
+  cross-reference table and a deterministic `/ID`; no fonts, no transparency
+  and no active content are emitted, so the restrictions of PDF/X-1a/3 are
+  met.
+* **Verification:** all five standards were generated with the CLI for the
+  demo image and parsed strictly with pypdf: header 1.3/1.4/1.6, Info/XMP
+  identifications, `FOGRA51` OutputIntent with 2,195,228-byte `/N 4` ICC,
+  boxes, 8,938,600 decompressed image bytes for 1,870 × 1,195 × 4, and edge
+  bleed replication at all four sides were confirmed.
+
+**Tests:** `pdf::tests::standards_map_to_versions_and_identifiers`,
+`page_info_reports_common_units_and_bleed`,
+`output_condition_detects_fogra_profiles`,
+`timestamps_use_pdf_and_xmp_formats`, `text_strings_escape_or_use_utf16` and
+`export::tests::pdf_export_writes_pdfx_structure_and_edge_bleed` cover the
+standard mapping, unit conversions, output intent, xref offsets, stream
+decompression and bleed pixels.
+
 ## 3. Limitations and outlook
 
 * The profiles are standardized reference printing conditions, not the user's
@@ -391,16 +432,19 @@ built-in template, CLI preset resolution and user overrides.
   full source resolution.
 * Absolute intent is not rendered as a paper-white simulation in the soft-proof
   display; the display evaluates the printed color relative to the medium.
-* No PDF/X export, no spot colors, no multi-channel ICC (> 4 channels), no CMYK
-  input color space management (CMYK images are converted to RGB by the decoder).
+* No spot colors, no multi-channel ICC (> 4 channels), no CMYK input color space
+  management (CMYK images are converted to RGB by the decoder). PDF/X export is a
+  single full-bleed image page per document (no vector text or printer marks);
+  page dimensions above the PDF/X-1/3 page limit (~5080 mm) require a lower DPI
+  or a separate imposition.
 * The decoded source stays in memory while open (~3 bytes/px RGB8, ~6 bytes/px
   RGB16); loading a very large file briefly blocks the GUI because decoding runs
   synchronously. Exports stream in bands and therefore need output disk space
   (CMYK32 = 4 bytes/px, CMYK64 = 8 bytes/px) but only ~2 GB working set even for
   597 MP. BigTIFF is used automatically when a TIFF exceeds 4 GiB.
 * Possible next steps: spectral separation, ICC v4 PRMG, CAM16-UCS as comparison
-  space, neural residual correction for very coarse profiles, PDF/X-4 output with
-  output intent.
+  space, neural residual correction for very coarse profiles, multi-page
+  imposition and printer marks.
 
 ## 4. Sources
 
@@ -433,3 +477,6 @@ built-in template, CLI preset resolution and user overrides.
     implementations). <https://www.littlecms.com/>
 11. **ECI data sheet PSO Coated v3** – Profile parameters (black start 10 %,
     TAC 300 %, max black 96 %), © 2015 European Color Initiative.
+12. **ISO 15930** – Graphic technology – Prepress digital data exchange using
+    PDF – Parts 1, 4, 6 and 7: PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2003 and
+    PDF/X-4.

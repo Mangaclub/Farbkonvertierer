@@ -17,12 +17,14 @@ use moxcms::ColorProfile;
 use crate::color::{BuiltinRgbSpace, Oklch, delta_e_2000, oklab_to_lab, oklab_to_srgb8};
 use crate::convert::{Converter, PixelReport, TransformSet};
 use crate::export::{
-    ExportInfo, export_cmyk_tiff, export_plates, export_softproof_png, inspect_pixel,
+    ExportInfo, PdfExportInfo, export_cmyk_tiff, export_pdf, export_plates, export_softproof_png,
+    inspect_pixel,
 };
 use crate::image_io::{
     SAMPLE_PNG, SourceImage, load_source_from_memory, load_source_image, make_preview_base,
     resample_region,
 };
+use crate::pdf::{PageInfo, PdfOptions, PdfStandard};
 use crate::preview::{PreviewLuts, PreviewRender, render_preview_with_luts};
 use crate::profiles::{
     BUNDLED_OUTPUT_PROFILES, InputProfileSpec, bundled_output, load_input_from_icc,
@@ -179,6 +181,7 @@ enum ExportKind {
     Tiff8,
     SoftproofPng,
     Plates,
+    Pdf,
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +224,10 @@ pub struct App {
     selected_template: Option<String>,
     template_name: String,
     template_confirm_delete: bool,
+
+    print_dpi: f32,
+    print_bleed_mm: f32,
+    pdf_standard: PdfStandard,
 
     /// Zoom relative to the fit view (1.0 = fitted).
     zoom: f32,
@@ -284,6 +291,9 @@ impl App {
             selected_template: None,
             template_name: String::new(),
             template_confirm_delete: false,
+            print_dpi: 300.0,
+            print_bleed_mm: 3.0,
+            pdf_standard: PdfStandard::PdfX4,
             zoom: 1.0,
             view_center: [0.5, 0.5],
             display_pct: 100.0,
@@ -1006,6 +1016,10 @@ impl App {
             ExportKind::Plates => dialog
                 .set_title("Choose output folder for plates")
                 .pick_folder(),
+            ExportKind::Pdf => dialog
+                .add_filter("PDF", &["pdf"])
+                .set_file_name(format!("{stem}_{}.pdf", self.pdf_standard.file_tag()))
+                .save_file(),
         };
         let Some(mut path) = target else {
             return;
@@ -1021,19 +1035,31 @@ impl App {
                     path.set_extension("png");
                 }
             }
+            ExportKind::Pdf => {
+                if path.extension().is_none() {
+                    path.set_extension("pdf");
+                }
+            }
             ExportKind::Plates => {}
         }
         let mut settings = self.settings.clone();
         settings.normalize();
         let conv = Arc::new(Converter::new(ts, settings));
+        let dpi = self.print_dpi.max(1.0);
+        let pdf_options = PdfOptions {
+            standard: self.pdf_standard,
+            dpi,
+            bleed_mm: self.print_bleed_mm,
+            title: Some(stem.clone()),
+        };
         let (tx, rx) = channel();
         self.export_rx = Some(rx);
         self.status = Some("Export running in background…".to_string());
         std::thread::spawn(move || {
             let result = match kind {
-                ExportKind::Tiff16 => export_cmyk_tiff(&conv, &img, &path, 16, 300.0)
+                ExportKind::Tiff16 => export_cmyk_tiff(&conv, &img, &path, 16, dpi)
                     .map(|info| export_message("CMYK TIFF 16-bit", &info)),
-                ExportKind::Tiff8 => export_cmyk_tiff(&conv, &img, &path, 8, 300.0)
+                ExportKind::Tiff8 => export_cmyk_tiff(&conv, &img, &path, 8, dpi)
                     .map(|info| export_message("CMYK TIFF 8-bit", &info)),
                 ExportKind::SoftproofPng => export_softproof_png(&conv, &img, &path)
                     .map(|info| export_message("Softproof PNG", &info)),
@@ -1045,6 +1071,8 @@ impl App {
                         info.duration_ms
                     )
                 }),
+                ExportKind::Pdf => export_pdf(&conv, &img, &path, &pdf_options)
+                    .map(|info| pdf_export_message(&info)),
             };
             let _ = tx.send(result);
         });
@@ -1080,6 +1108,30 @@ fn export_message(kind: &str, info: &ExportInfo) -> String {
         info.height,
         info.ink.max_tac_pct,
         info.duration_ms
+    )
+}
+
+fn pdf_export_message(export: &PdfExportInfo) -> String {
+    let page = &export.page;
+    let bleed = if page.bleed_px > 0 {
+        format!(
+            " + {:.1} mm bleed → {:.2} × {:.2} mm media",
+            page.effective_bleed_mm, page.media_mm[0], page.media_mm[1]
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{} exported: {} ({} × {} px · {:.2} × {:.2} mm trim{} · TAC max {:.0} %, {:.0} ms)",
+        export.standard.label(),
+        export.info.path.display(),
+        page.trim_px[0],
+        page.trim_px[1],
+        page.trim_mm[0],
+        page.trim_mm[1],
+        bleed,
+        export.info.ink.max_tac_pct,
+        export.info.duration_ms
     )
 }
 
@@ -1237,6 +1289,17 @@ impl App {
                                     ui.close_menu();
                                     self.start_export(ExportKind::Plates);
                                 }
+                                ui.separator();
+                                let pdf_label = format!(
+                                    "Print-ready PDF · {} ({:.0} dpi, {:.1} mm bleed)",
+                                    self.pdf_standard.label(),
+                                    self.print_dpi,
+                                    self.print_bleed_mm
+                                );
+                                if ui.button(pdf_label).clicked() {
+                                    ui.close_menu();
+                                    self.start_export(ExportKind::Pdf);
+                                }
                             });
                         });
                         if ui
@@ -1291,6 +1354,8 @@ impl App {
                         self.section_gcr(ui);
                         ui.add_space(14.0);
                         self.section_ink(ui);
+                        ui.add_space(14.0);
+                        self.section_print(ui);
                         ui.add_space(18.0);
                         ui.horizontal(|ui| {
                             if ui
@@ -2584,6 +2649,151 @@ impl App {
         }
     }
 
+    fn section_print(&mut self, ui: &mut Ui) {
+        section_title(ui, "PRINT & PDF OUTPUT");
+        let mut export_requested = false;
+        card(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Physical size follows the image pixels and the resolution. PDF export embeds the CMYK profile as PDF/X output intent; bleed is filled by replicating the edge pixels.",
+                )
+                .size(10.8)
+                .color(DIM),
+            );
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Resolution").size(10.8).color(MUTED));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.print_dpi)
+                            .range(30.0..=2400.0)
+                            .speed(1.0)
+                            .suffix(" dpi"),
+                    );
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Bleed (each side)").size(10.8).color(MUTED));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.print_bleed_mm)
+                            .range(0.0..=20.0)
+                            .speed(0.5)
+                            .fixed_decimals(1)
+                            .suffix(" mm"),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new("PDF standard").size(10.8).color(MUTED));
+            egui::ComboBox::from_id_salt("pdf_standard")
+                .width(ui.available_width())
+                .selected_text(RichText::new(self.pdf_standard.label()).color(TEXT))
+                .show_ui(ui, |ui| {
+                    for standard in PdfStandard::ALL {
+                        ui.selectable_value(&mut self.pdf_standard, standard, standard.label());
+                    }
+                });
+            ui.label(
+                RichText::new(self.pdf_standard.description())
+                    .size(10.2)
+                    .color(DIM),
+            );
+            ui.add_space(7.0);
+            if let Some(img) = &self.image {
+                match PageInfo::compute(img.width, img.height, self.print_dpi, self.print_bleed_mm)
+                {
+                    Ok(page) => {
+                        kv_row(
+                            ui,
+                            "Pixels · trim",
+                            &format!("{} × {}", page.trim_px[0], page.trim_px[1]),
+                        );
+                        kv_row(
+                            ui,
+                            "Trim · mm",
+                            &format!("{:.2} × {:.2}", page.trim_mm[0], page.trim_mm[1]),
+                        );
+                        kv_row(
+                            ui,
+                            "Trim · cm",
+                            &format!("{:.2} × {:.2}", page.trim_cm[0], page.trim_cm[1]),
+                        );
+                        kv_row(
+                            ui,
+                            "Trim · inch",
+                            &format!("{:.3} × {:.3}", page.trim_in[0], page.trim_in[1]),
+                        );
+                        kv_row(
+                            ui,
+                            "Trim · pt",
+                            &format!("{:.1} × {:.1}", page.trim_pt[0], page.trim_pt[1]),
+                        );
+                        if page.bleed_px > 0 {
+                            ui.add_space(3.0);
+                            kv_row(
+                                ui,
+                                "Pixels · with bleed",
+                                &format!("{} × {}", page.media_px[0], page.media_px[1]),
+                            );
+                            kv_row(
+                                ui,
+                                "Media · mm",
+                                &format!("{:.2} × {:.2}", page.media_mm[0], page.media_mm[1]),
+                            );
+                            kv_row(
+                                ui,
+                                "Media · cm",
+                                &format!("{:.2} × {:.2}", page.media_cm[0], page.media_cm[1]),
+                            );
+                            kv_row(
+                                ui,
+                                "Media · inch",
+                                &format!("{:.3} × {:.3}", page.media_in[0], page.media_in[1]),
+                            );
+                            kv_row(
+                                ui,
+                                "Media · pt",
+                                &format!("{:.1} × {:.1}", page.media_pt[0], page.media_pt[1]),
+                            );
+                            kv_row(
+                                ui,
+                                "Bleed",
+                                &format!(
+                                    "{:.1} mm · {} px each side",
+                                    page.effective_bleed_mm, page.bleed_px
+                                ),
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        ui.label(
+                            RichText::new(format!("Invalid print settings: {e}"))
+                                .size(10.8)
+                                .color(WARN),
+                        );
+                    }
+                }
+            }
+            ui.add_space(7.0);
+            let button = egui::Button::new(
+                RichText::new(format!("Export PDF ({})…", self.pdf_standard.label())).strong(),
+            );
+            if ui
+                .add_enabled(self.image.is_some(), button)
+                .on_hover_text(
+                    "Save a print-ready PDF/X with embedded CMYK output intent, TrimBox/BleedBox and the selected resolution",
+                )
+                .clicked()
+            {
+                export_requested = true;
+            }
+        });
+        if export_requested {
+            self.start_export(ExportKind::Pdf);
+        }
+    }
+
     fn right_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("inspector")
             .resizable(true)
@@ -3668,7 +3878,7 @@ impl App {
             .resizable(false)
             .default_width(560.0)
             .show(ctx, |ui| {
-                ui.label(RichText::new("Farbkonvertierer 0.5.0").strong().size(18.0).color(TEXT));
+                ui.label(RichText::new("Farbkonvertierer 0.6.0").strong().size(18.0).color(TEXT));
                 ui.label(RichText::new("Color-faithful RGB → CMYK conversion in Rust").color(ACCENT_SOFT).size(12.0));
                 ui.add_space(8.0);
                 ui.label(
@@ -3685,7 +3895,7 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(RichText::new("Methods").strong().size(12.0).color(TEXT));
                 ui.label(
-                    RichText::new("• ICC-based separation with PSO Coated v3 (FOGRA51), PSO Uncoated v3 (FOGRA52) and eciCMYK v2 (FOGRA53)\n• OKLCh Local-MINDE per CSS Color 4: chroma reduction until ΔEOK ≤ 0.02 while preserving hue and lightness\n• Colorimetric GCR optimization: K from a black generation curve, CMY solved by Gauss-Newton against the ICC forward model\n• Tetrahedral 3D LUT (65³, 16-bit nodes, integer 8-bit path) for real-time preview\n• Evaluation with CIEDE2000 and ΔEOK, TAC monitoring, ink plates and 16-bit CMYK TIFF with embedded ICC")
+                    RichText::new("• ICC-based separation with PSO Coated v3 (FOGRA51), PSO Uncoated v3 (FOGRA52) and eciCMYK v2 (FOGRA53/FOGRA59)\n• OKLCh Local-MINDE per CSS Color 4: chroma reduction until ΔEOK ≤ 0.02 while preserving hue and lightness\n• Colorimetric GCR optimization: K from a black generation curve, CMY solved by Gauss-Newton against the ICC forward model\n• Tetrahedral 3D LUT (65³, 16-bit nodes, integer 8-bit path) for real-time preview\n• Evaluation with CIEDE2000 and ΔEOK, TAC monitoring, ink plates and 16-bit CMYK TIFF with embedded ICC\n• Print-ready PDF/X-1a, PDF/X-3 and PDF/X-4 export with embedded output intent, TrimBox/BleedBox and selectable bleed")
                         .size(11.5)
                         .color(MUTED),
                 );

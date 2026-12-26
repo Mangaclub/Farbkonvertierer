@@ -30,6 +30,10 @@
 
 ![Eingebautes Max-Fidelity-Template](docs/screenshot_template.png)
 
+**Druck- & PDF-Ausgabe** – Druckauflösung, Beschnitt, PDF/X-Standard und End-/Medienformat in Pixel, mm, cm, Zoll und pt; `Export PDF (PDF/X-4)…` schreibt die Druckdatei:
+
+![Druck- & PDF-Ausgabe](docs/screenshot_pdf.png)
+
 ## Highlights
 
 - **ICC-basierte Trennung** mit PSO Coated v3 (FOGRA51), PSO Uncoated v3 (FOGRA52) und eciCMYK v2 (FOGRA53) sowie eigenen `.icc`-Profilen (Eingabe und Ausgabe).
@@ -45,10 +49,11 @@
 - **Ansichten:** Softproof, Split (Original | Drucksimulation), Original, C/M/Y/K-Farbauszüge, Gamut-Warnung, TAC-Heatmap.
 - **Zoom & Pan für große Bilder:** Mausrad zoomt um den Cursor, Ziehen schwenkt, `Fit` / `1:1` / `+` / `−`, Tastenkürzel und Doppelklick zum Einpassen; ein hochauflösender Detail-Renderer tastet den sichtbaren Quellbereich in Bildschirmauflösung neu ab und nutzt die gecachten Vorschau-LUTs.
 - **Große Bilder:** Dekodierte Quellen werden kompakt gespeichert (RGB8 mit 3 Bytes/Pixel, RGB16 mit 6 Bytes/Pixel) und nicht mehr durch das 512-MiB-Standardlimit des Decoders blockiert; Vorschauen werden mit einem parallelen Flächenfilter verkleinert, Zoom-Details nur für den sichtbaren Bereich gerendert. Exporte laufen in 2-MP-Bändern, sodass ein 597-MP-TIFF (24.120 × 24.735 px) mit ~2 GB Spitzen-RAM statt mit Dutzenden GB konvertiert wird.
-- **Export:** 16-Bit- und 8-Bit-CMYK-TIFF (unkomprimiert, mit eingebettetem ICC-Profil; oberhalb 4 GiB automatisch BigTIFF), Softproof-PNG und vier Graustufen-Farbauszüge – alle inkrementell mit konstantem Zusatzspeicher geschrieben.
+- **Export:** 16-Bit- und 8-Bit-CMYK-TIFF (unkomprimiert, mit eingebettetem ICC-Profil; oberhalb 4 GiB automatisch BigTIFF), **druckfertige PDF/X** (PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2002, PDF/X-3:2003, PDF/X-4) mit eingebettetem Output-Intent, TrimBox/BleedBox, wählbarem Überschnitt und wählbarer Druckauflösung, Softproof-PNG und vier Graustufen-Farbauszüge – alle inkrementell mit konstantem Zusatzspeicher geschrieben.
+- **Druckgeometrie:** Druckauflösung (Standard 300 dpi) und Überschnitt (Standard 3 mm) einstellen; die App zeigt die Bildgröße in **Pixel, mm, cm, Zoll und Punkten** für Endformat (trim) und Medienformat (Bild + Beschnitt). Der Überschnitt wird durch Wiederholen der Randpixel gefüllt, das Motiv reicht also ohne Neuabtastung über die TrimBox hinaus.
 - **Schnelle Vorschau:** 65³-CMYK-LUT (16-Bit-Stützstellen, 2,1 MiB) mit tetraedrischer Interpolation; Exporte rechnen exakt pro Pixel. Vorschau in 1100 px Kantenlänge (~120 ms pro Aktualisierung).
 - **Headless-CLI** für Konvertierung, Analyse, Benchmark und Presets.
-- **Getestet:** 49 Unit-Tests (Farbmathematik, CIEDE2000-Referenzpaare, Tetraeder-Interpolation, BPC/Gamut-Mapping, GCR-Löser, TAC, Spot-Gewichte/Nachbarverlauf, CMYK-Shifts pro Spot, Template-Roundtrip, klassische TIFF-/BigTIFF-Tags, RGB8-Speicherung/Resampling, Export-Reihenfolge, CLI-Namen, Zoom-Klemmung, eingebautes Max-Fidelity-Template, Benutzer-Override und CLI-Preset-Auflösung) plus ein End-to-End-CLI-Test.
+- **Getestet:** 55 Unit-Tests (Farbmathematik, CIEDE2000-Referenzpaare, Tetraeder-Interpolation, BPC/Gamut-Mapping, GCR-Löser, TAC, Spot-Gewichte/Nachbarverlauf, CMYK-Shifts pro Spot, Template-Roundtrip, klassische TIFF-/BigTIFF-Tags, PDF/X-Identifikation/Boxen/XMP/Output-Intent und Beschnitt-Randwiederholung, RGB8-Speicherung/Resampling, Export-Reihenfolge, CLI-Namen, Zoom-Klemmung, eingebautes Max-Fidelity-Template, Benutzer-Override und CLI-Preset-Auflösung) plus ein End-to-End-CLI-Test.
 
 ## Installation
 
@@ -114,6 +119,9 @@ cargo run --release -- analyze assets\sample.png --blue-hue 8 --blue-chroma 15
 # 16-Bit-CMYK-TIFF mit eingebettetem ICC-Profil exportieren
 cargo run --release -- convert assets\sample.png -o out_CMYK_16bit.tif --bits 16 --blue-hue 8 --blue-chroma 15
 
+# Druckfertiges PDF/X-4 mit 300 dpi und 3 mm Beschnitt
+cargo run --release -- convert assets\sample.png -o druck_PDFX4.pdf --format pdf --pdf-standard pdfx-4 --dpi 300 --bleed-mm 3
+
 # Softproof-PNG und Farbauszüge
 cargo run --release -- convert assets\sample.png -o softproof.png
 cargo run --release -- convert assets\sample.png -o platten --format plates --bits 8
@@ -131,7 +139,7 @@ Das Release-Binary liegt nach `cargo build --release` unter `target\release\farb
 
 Die Oberfläche ist in drei Bereiche geteilt:
 
-- **Links – Steuerung:** Templates, Profile, Engine/Intent/Gamut, selektive Farbkorrektur, Spot-Farbkalibrierung, Schwarzaufbau (GCR), TAC und Tinten-Shifts. Alle Regler sind als Gradient-Slider mit Zahlenfeld, Reset-Pfeil und Doppelklick-Reset umgesetzt; die Farbverläufe zeigen direkt, wohin der Regler die Farbe bewegt.
+- **Links – Steuerung:** Templates, Profile, Engine/Intent/Gamut, selektive Farbkorrektur, Spot-Farbkalibrierung, Schwarzaufbau (GCR), TAC und Tinten-Shifts sowie **Druck- & PDF-Ausgabe** (Auflösung, Beschnitt, PDF/X-Standard, Größe in Pixel/mm/cm/Zoll/pt). Alle Regler sind als Gradient-Slider mit Zahlenfeld, Reset-Pfeil und Doppelklick-Reset umgesetzt; die Farbverläufe zeigen direkt, wohin der Regler die Farbe bewegt.
 - **Mitte – Vorschau:** Umschaltbare Ansichten (Softproof, Split, Original, C, M, Y, K, Gamut, TAC) mit Zoom-Leiste und `Pick color`-Pipette über der Canvas. Der Split-Regler lässt sich ziehen; Mausbewegung über dem Bild zeigt ein Fadenkreuz; Rechtsklick fixiert einen Messpunkt.
 - **Rechts – Messung:** Kennzahlen der Vorschau (ΔE2000 Ø/P95/Max, ΔEOK Ø, Gamut-Anteil, TAC max/Ø), Farbraum-Inspektor mit Quell-/Softproof-Swatch, CMYK-Balken, fixierte Messpunkte und Methode.
 
@@ -140,7 +148,8 @@ Die Oberfläche ist in drei Bereiche geteilt:
 | Aktion | Wirkung |
 |---|---|
 | **Bild öffnen** / Strg+O / Datei ins Fenster ziehen | Lädt PNG, JPEG, WebP, TIFF, BMP, GIF; EXIF-Orientierung und eingebettetes ICC werden berücksichtigt. |
-| **Exportieren ▾** | CMYK-TIFF 16/8 Bit mit ICC, Softproof-PNG, vier Farbauszüge. Läuft im Hintergrund, Status in der Fußleiste. |
+| **Exportieren ▾** | CMYK-TIFF 16/8 Bit mit ICC, druckfertiges PDF/X (gewählter Standard, Standard 300 dpi, 3 mm Beschnitt), Softproof-PNG, vier Farbauszüge. Läuft im Hintergrund, Status in der Fußleiste. |
+| **Druck- & PDF-Ausgabe** | Druckauflösung, Beschnitt pro Seite und PDF/X-Standard (PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2002, PDF/X-3:2003, PDF/X-4) wählen. Das Panel zeigt Endformat und Medienformat (Bild + Beschnitt) in Pixel, mm, cm, Zoll und pt; `Export PDF (…)` schreibt die Druckdatei. |
 | **Slider ziehen** | Live-Vorschau: während des Ziehens gedrosselt (~350 ms), nach dem Loslassen sofort. Die Neuberechnung dauert ca. 85 ms für 0,76 Mio. Vorschau-Pixel (1100 px Kantenlänge). |
 | **Doppelklick auf Regler / ↺** | Setzt den einzelnen Regler zurück. |
 | **Slider zurücksetzen** | Setzt Hue-, GCR-, TAC- und Tintenregler auf Standard (Engine/Profil bleiben). |
@@ -173,6 +182,24 @@ Das enge Chroma-Fenster lässt normale In-Gamut-Blautöne und -Grüntöne (C ≤
 | Demo-Bild, gesättigte Blaus (n=66.017) | 0,884 | 0,949 | **0,921** |
 
 CLI: `farbkonvertierer convert input.tif --preset "PSO Coated v3 · Max Fidelity (Green & Blue)" ...` (auch der bereinigte Dateiname `PSO Coated v3 _ Max Fidelity (Green _ Blue)` wird akzeptiert).
+
+### Druckfertiger PDF/X-Export
+
+Das Panel **Druck- & PDF-Ausgabe** und das Export-Menü schreiben ein einseitiges PDF/X mit dem konvertierten CMYK-Bild und dem gewählten Ausgabeprofil als **PDF/X-Output-Intent** (`/DestOutputProfile`, `/N 4`, FOGRA51/52/59 oder eigenes Profil). Unterstützte Standards:
+
+| Standard | PDF-Version | Identifikation | Hinweis |
+|---|---|---|---|
+| PDF/X-1a:2001 | 1.3 | Info `PDF/X-1:2001` + `PDF/X-1a:2001` | nur CMYK, alte RIPs |
+| PDF/X-1a:2003 | 1.4 | Info + XMP | nur CMYK, breit akzeptiert |
+| PDF/X-3:2002 | 1.3 | Info `PDF/X-3:2002` | farbmanagedes CMYK |
+| PDF/X-3:2003 | 1.4 | Info + XMP | farbmanagedes CMYK |
+| PDF/X-4 | 1.6 | XMP `pdfxid:GTS_PDFXVersion` = `PDF/X-4` | Standard; modernes Farbmanagement |
+
+- **Beschnitt:** pro Seite in mm (Standard 3 mm). Die Randpixel werden in den Beschnitt wiederholt, `MediaBox` umfasst Bild + Beschnitt, `BleedBox` entspricht dem Medienformat und `TrimBox` markiert das exakte Bildformat. Bei Beschnitt 0 entfällt `BleedBox`, Trim = Media.
+- **Druckauflösung:** Standard 300 dpi; die physische Größe ist `Pixel / dpi`. Panel und CLI-Report zeigen Endformat und Medienformat in Pixel, mm, cm, Zoll und Punkten.
+- **Bildkodierung:** 8 Bit `DeviceCMYK` mit FlateDecode; der PDF-Header folgt dem gewählten Standard (1.3/1.4/1.6), und der gesamte Stream wird bandweise ohne Vollbildpuffer geschrieben.
+- **Dokument-Metadaten:** Titel (Dateiname oder `--pdf-title`), Creator/Producer, Erstellungs-/Änderungsdatum, `Trapped /False` und XMP-Metadaten für PDF-1.4+-Standards.
+- **CLI:** `convert input.png -o print.pdf --format pdf --pdf-standard pdfx-4 --dpi 300 --bleed-mm 3 --pdf-title "Auftrag 1234"`. `--format auto` wählt PDF auch über die Endung `.pdf`. Der `--report`-JSON enthält den `pdf`-Block mit Standard und allen Seitengrößen.
 
 ### Zoom & Pan für große Bilder
 
@@ -209,7 +236,7 @@ Separation:  ICC-B2A (relativ + BPC)  |  GCR-Optimierung (K-Kurve + Gauß-Newton
         ▼
 TAC-Limit + C/M/Y/K-Shifts
         │
-        ├──► exakter Export: 16/8-Bit-CMYK-TIFF + ICC | Softproof-PNG | Farbauszüge
+        ├──► exakter Export: 16/8-Bit-CMYK-TIFF + ICC | PDF/X (PDF/X-1a/3/4) | Softproof-PNG | Farbauszüge
         └──► Vorschau: 65³-CMYK-LUT + 33³-Ziel-LUT (tetraedrisch) → A2B-Softproof → sRGB
 ```
 
@@ -250,8 +277,10 @@ Die Maximalfehler liegen an steilen Gamutgrenzen (z. B. leuchtendes Gelb). Die V
 ```text
 farbkonvertierer [COMMAND]
 
-convert <INPUT> -o <OUTPUT> [--format auto|tiff|softproof|plates] [--bits 8|16]
-        [--dpi 300] [--report report.json] [--samples 65536] [COMMON]
+convert <INPUT> -o <OUTPUT> [--format auto|tiff|pdf|softproof|plates] [--bits 8|16]
+        [--dpi 300] [--pdf-standard pdfx-1a-2001|pdfx-1a-2003|pdfx-3-2002|pdfx-3-2003|pdfx-4]
+        [--bleed-mm 3] [--pdf-title TITEL]
+        [--report report.json] [--samples 65536] [COMMON]
 analyze <INPUT> [--samples 65536] [--json] [COMMON]
 benchmark [--profile pso-coated-v3] [--json]
 profiles
@@ -313,8 +342,9 @@ src/
   lut.rs         CmykLut (16-Bit, integer 8-Bit-Pfad) + FloatLut3, tetraedrische Interpolation
   preview.rs     Vorschau-Renderer: LUTs, Batch-Softproof, Streaming-Kennzahlen
   metrics.rs     Stats + Histogramm-Perzentile
-  export.rs      Bandweise Konvertierung, Streaming-TIFF/PNG/Platten-Export, exakte Analyse
+  export.rs      Bandweise Konvertierung, Streaming-TIFF/PDF/X/PNG/Platten-Export, exakte Analyse
   tiff.rs        Streaming-TIFF-6.0-/BigTIFF-Writer für CMYK 8/16 Bit mit ICC-Tag
+  pdf.rs         Streaming-PDF/X-Writer (PDF/X-1a/3/4, Output-Intent, Beschnittboxen, XMP)
   image_io.rs    Decoder mit kompakter RGB8-/RGB16-Speicherung, EXIF-Orientierung, ICC-Extraktion, Flächen-Resampling, Streaming-PNG, Demo-Bild
   benchmark.rs   Reproduzierbarer Methoden- und LUT-Vergleich
   gui.rs         eframe/egui-Oberfläche inkl. Gradient-Slider, Zoom/Pan-Viewer, Detail-Rendering, Inspektor
@@ -327,7 +357,7 @@ assets/
 docs/
   research.md    Recherche, Algorithmen, Benchmarks, Quellen (Englisch)
   forschung.md   Ursprüngliche deutsche Recherche
-  screenshot.png, screenshot_blau.png, screenshot_zoom.png, screenshot_template.png  GUI-Screenshots
+  screenshot.png, screenshot_blau.png, screenshot_zoom.png, screenshot_template.png, screenshot_pdf.png  GUI-Screenshots
 tests/
   cli_smoke.rs   End-to-End-Test der CLI
 tools/make_sample.py  Reproduzierbare Erzeugung des Demo-Bilds
@@ -341,9 +371,10 @@ cargo clippy --all-targets
 cargo fmt --check
 ```
 
-- 49 Unit-Tests + 1 CLI-Integrationstest (`tests/cli_smoke.rs`), u. a. OKLab-Referenzwerte, CIEDE2000 nach Sharma et al., Tetraeder-Interpolation (exakt für lineare Funktionen), Eckknoten exakt, Local-MINDE-Restfehler ≤ JND, Blau-Slider vs. Rot, Spot-Gewichte/Nachbarverlauf, CMYK-Kanal-Shifts/Klemmung pro Spot, Template-Roundtrip und Preset-Kompatibilität, eingebautes Max-Fidelity-Template, Benutzer-Override und CLI-Preset-Auflösung, TAC-Grenze, GCR-Farbtreue, klassische TIFF- und BigTIFF-Tags/ICC-Einbettung, RGB8-Speicherung/Resampling, Export-Reihenfolge, Region-Resampling, Zoom-Klemmung.
+- 55 Unit-Tests + 1 CLI-Integrationstest (`tests/cli_smoke.rs`), u. a. OKLab-Referenzwerte, CIEDE2000 nach Sharma et al., Tetraeder-Interpolation (exakt für lineare Funktionen), Eckknoten exakt, Local-MINDE-Restfehler ≤ JND, Blau-Slider vs. Rot, Spot-Gewichte/Nachbarverlauf, CMYK-Kanal-Shifts/Klemmung pro Spot, Template-Roundtrip und Preset-Kompatibilität, eingebautes Max-Fidelity-Template, Benutzer-Override und CLI-Preset-Auflösung, TAC-Grenze, GCR-Farbtreue, klassische TIFF- und BigTIFF-Tags/ICC-Einbettung, PDF/X-Header/Identifikation/XMP/Output-Intent/Boxen und Beschnitt-Randwiederholung, RGB8-Speicherung/Resampling, Export-Reihenfolge, Region-Resampling, Zoom-Klemmung.
 - TIFF-Validierung mit Pillow/ImageCms: Modus `CMYK`, Photometric 5, InkSet 1, BitsPerSample 8/16, eingebettetes ICC-Profil (PSO Coated/Uncoated/eciCMYK), laden mit `ImageCms.ImageCmsProfile`.
-- CLI- und GUI-Export mit dem Beispielbild getestet (16-Bit-CMYK-TIFF, Softproof-PNG, vier Platten; GUI-Export im Hintergrund-Thread).
+- PDF/X-Validierung mit pypdf: alle fünf Standards parsen strikt; Header 1.3/1.4/1.6, Info-/XMP-Identifikation, `FOGRA51`-Output-Intent mit eingebettetem ICC (`/N 4`), `MediaBox`/`TrimBox`/`BleedBox`, 8-Bit-`DeviceCMYK`-Bilddaten und Beschnitt-Randwiederholung am Demo-Bild geprüft.
+- CLI- und GUI-Export mit dem Beispielbild getestet (16-Bit-CMYK-TIFF, PDF/X-4 mit Beschnitt, Softproof-PNG, vier Platten; GUI-Export im Hintergrund-Thread).
 - Großbild-Regressionstest: Ein von Corel exportiertes 24.120 × 24.735-px-RGB8-TIFF (1,79 GB, 596.608.200 Pixel) lässt sich öffnen, analysieren und exportieren; 8-Bit-CMYK-TIFF (2,39 GB) und 16-Bit-BigTIFF (4,78 GB) liefen in ~70 s mit ~2,1 GB Spitzen-Arbeitsspeicher, Vorschau-/Detail-Resampling in 87 ms / 1,8 ms.
 - GUI-Funktionstest: Rechtsklick-Fixpunkt mit Marker und Inspektorwerten, Pipetten-Farbwahl, Spot-Farbtonkorrektur (+23° auf ein gepicktes Dunkelblau) mit Hell-/Dunkel-Nachbarverlauf, direkte Spot-CMYK-Shifts (C +35 pp / M −40 pp, Live-Anzeige der gepickten Farbe von 96/77/15/53 % auf 100/37/15/53 %), Template-Speichern/-Laden über die Oberfläche und JSON-Dateien sowie Laden des eingebauten PSO-Coated-v3-Max-Fidelity-Templates (Profile, Spots und Reglerwerte geprüft).
 
@@ -362,7 +393,7 @@ cargo test
 ## Bekannte Grenzen
 
 - Standardprofile ersetzen keine individuelle Druckerkalibrierung; Papier/Prozess müssen zum Profil passen.
-- Kein spektrales Modell, keine Sonderfarben, kein PDF/X-Export, kein Mehrfarben-ICC.
+- Kein spektrales Modell, keine Sonderfarben, kein Mehrfarben-ICC. Der PDF/X-Export ist eine einzelne vollflächige Bildseite (kein Vektor-Text/Druckmarken); Seitengrößen über dem PDF/X-1/3-Seitenlimit (ca. 5080 mm) brauchen eine kleinere Auflösung oder separate Ausschießscheibe.
 - Vorschau ist eine 65³-LUT-Näherung (mittlerer Fehler ~0,15 pp); für farbkritische Einzelfarben sind Inspektor und Export exakt.
 - CMYK-Eingabebilder werden vom Decoder nach RGB gewandelt und nicht als CMYK-Quellfarbraum verwaltet.
 - Absolute-Intent-Softproof simuliert kein Papierweiß; die Anzeige bewertet relativ zum Medium.

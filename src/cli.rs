@@ -10,9 +10,13 @@ use serde::Serialize;
 use crate::benchmark::run_benchmark;
 use crate::color::BuiltinRgbSpace;
 use crate::convert::{Converter, TransformSet};
-use crate::export::{analyze_source_image, export_cmyk_tiff, export_plates, export_softproof_png};
+use crate::export::{
+    PdfExportInfo, analyze_source_image, export_cmyk_tiff, export_pdf, export_plates,
+    export_softproof_png,
+};
 use crate::image_io::load_source_image;
 use crate::metrics::Stats;
+use crate::pdf::{PdfOptions, PdfStandard};
 use crate::profiles::{
     BUNDLED_OUTPUT_PROFILES, InputProfileSpec, bundled_output, load_bundled_output,
     load_input_from_icc, load_output_from_path,
@@ -266,6 +270,7 @@ pub fn build_context(
 pub enum OutputFormat {
     Auto,
     Tiff,
+    Pdf,
     Softproof,
     Plates,
 }
@@ -277,11 +282,21 @@ pub struct ConvertArgs {
     pub output: PathBuf,
     #[arg(long, value_enum, default_value = "auto")]
     pub format: OutputFormat,
-    /// TIFF bit depth: 8 or 16.
+    /// TIFF bit depth: 8 or 16 (PDF output is always 8-bit CMYK).
     #[arg(long, default_value_t = 16)]
     pub bits: u8,
+    /// Print resolution in dots per inch (physical size of TIFF/PDF output).
     #[arg(long, default_value_t = 300.0)]
     pub dpi: f32,
+    /// PDF standard for print-ready PDF output.
+    #[arg(long, value_enum, default_value = "pdfx-4")]
+    pub pdf_standard: PdfStandard,
+    /// Bleed on each side in millimetres for PDF output (edge pixels fill the bleed).
+    #[arg(long, default_value_t = 3.0)]
+    pub bleed_mm: f32,
+    /// PDF document title (defaults to the input file name).
+    #[arg(long)]
+    pub pdf_title: Option<String>,
     /// Optional JSON report file with exact metrics.
     #[arg(long)]
     pub report: Option<PathBuf>,
@@ -333,13 +348,27 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
             .as_deref()
         {
             Some("tif") | Some("tiff") => OutputFormat::Tiff,
+            Some("pdf") => OutputFormat::Pdf,
             Some("png") | Some("jpg") | Some("jpeg") => OutputFormat::Softproof,
             _ => OutputFormat::Tiff,
         },
         other => other,
     };
+    let mut pdf_info: Option<PdfExportInfo> = None;
     let info = match format {
         OutputFormat::Tiff => export_cmyk_tiff(&conv, &img, &args.output, args.bits, args.dpi)?,
+        OutputFormat::Pdf => {
+            let options = PdfOptions {
+                standard: args.pdf_standard,
+                dpi: args.dpi,
+                bleed_mm: args.bleed_mm,
+                title: args.pdf_title.clone(),
+            };
+            let exported = export_pdf(&conv, &img, &args.output, &options)?;
+            let info = exported.info.clone();
+            pdf_info = Some(exported);
+            info
+        }
         OutputFormat::Softproof => export_softproof_png(&conv, &img, &args.output)?,
         OutputFormat::Plates => {
             std::fs::create_dir_all(&args.output).ok();
@@ -380,6 +409,40 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
         stats.samples
     );
     println!("  Duration:    {:.0} ms", info.duration_ms);
+    if let Some(pdf) = &pdf_info {
+        let page = &pdf.page;
+        println!(
+            "  PDF:         {} · {:.0} dpi · bleed {:.2} mm ({} px each side)",
+            pdf.standard.label(),
+            page.dpi,
+            page.effective_bleed_mm,
+            page.bleed_px
+        );
+        println!(
+            "  Trim:        {:.2} × {:.2} mm · {:.2} × {:.2} cm · {:.3} × {:.3} in · {:.1} × {:.1} pt",
+            page.trim_mm[0],
+            page.trim_mm[1],
+            page.trim_cm[0],
+            page.trim_cm[1],
+            page.trim_in[0],
+            page.trim_in[1],
+            page.trim_pt[0],
+            page.trim_pt[1]
+        );
+        println!(
+            "  Media:       {:.2} × {:.2} mm · {:.2} × {:.2} cm · {:.3} × {:.3} in · {:.1} × {:.1} pt ({} × {} px)",
+            page.media_mm[0],
+            page.media_mm[1],
+            page.media_cm[0],
+            page.media_cm[1],
+            page.media_in[0],
+            page.media_in[1],
+            page.media_pt[0],
+            page.media_pt[1],
+            page.media_px[0],
+            page.media_px[1]
+        );
+    }
     if let Some(report_path) = args.report {
         let report = ConvertReport {
             input: args.input.display().to_string(),
@@ -393,6 +456,10 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
             duration_ms: info.duration_ms,
             ink: info.ink.clone(),
             stats,
+            pdf: pdf_info.map(|pdf| PdfReport {
+                standard: pdf.standard.label().to_string(),
+                page: pdf.page,
+            }),
         };
         std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)
             .with_context(|| format!("Could not write report '{}'", report_path.display()))?;
@@ -414,6 +481,14 @@ struct ConvertReport {
     duration_ms: f32,
     ink: crate::export::InkSummary,
     stats: Stats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pdf: Option<PdfReport>,
+}
+
+#[derive(Serialize)]
+struct PdfReport {
+    standard: String,
+    page: crate::pdf::PageInfo,
 }
 
 fn cmd_analyze(args: AnalyzeArgs) -> Result<()> {

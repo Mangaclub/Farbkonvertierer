@@ -387,6 +387,48 @@ Nachbarverlauf, CMYK-Kanal-Shifts, Klemmung und den Converter-Pfad;
 `user_template_overrides_builtin_with_same_name` decken Persistenz, das
 eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
 
+### 2.10 Druckfertiger PDF/X-Export, Beschnitt und Druckmaße
+
+* **Standards:** `PdfStandard` umfasst PDF/X-1a:2001 (PDF 1.3), PDF/X-1a:2003
+  (PDF 1.4), PDF/X-3:2002 (1.3), PDF/X-3:2003 (1.4) und PDF/X-4 (1.6).
+  Header-Version, Info-Einträge `GTS_PDFXVersion`/`GTS_PDFXConformance` (für
+  X-1a/X-3), XMP `pdfxid:GTS_PDFXVersion` (PDF 1.4+ und Pflicht für PDF/X-4)
+  sowie `Trapped /False` folgen dem gewählten Standard.
+* **Farbe:** Die Seite enthält ein 8-Bit-`DeviceCMYK`-Bild-XObject mit
+  FlateDecode (zeilenweises Streaming, konstanter Speicher). Die Bytes des
+  Ausgabeprofils liegen als ICC-Stream (`/N 4`) im `OutputIntent`
+  (`/S /GTS_PDFX`) mit `OutputConditionIdentifier` FOGRA51 (PSO Coated v3),
+  FOGRA52 (PSO Uncoated v3), FOGRA59 (eciCMYK v2) oder einem aus dem Namen
+  erkannten FOGRA-Code ("Custom" sonst).
+* **Seitengeometrie:** `PageInfo` berechnet End- und Medienformat aus
+  Pixelgröße und DPI (`Pixel / dpi`, umgerechnet in mm/cm/Zoll/pt). Bei
+  Beschnitt > 0 werden `bleed_px = round(bleed_mm / 25,4 * dpi)` Pixel pro
+  Seite ergänzt; die Randpixel werden in den Beschnitt wiederholt, sodass das
+  Motiv die gesamte MediaBox bedeckt. `MediaBox` ist das Medienformat,
+  `BleedBox` entspricht Media und `TrimBox` markiert das exakte Quellbild; bei
+  Beschnitt 0 entfällt `BleedBox`. `PageInfo::compute` lehnt nicht-positive
+  Maße, DPI außerhalb 1–10000 und Beschnitt außerhalb 0–50 mm ab und meldet
+  Überläufe.
+* **PDF-Struktur:** handgeschriebenes Minimal-PDF mit Katalog, Seitenbaum,
+  einer Seite, Content-Stream (`q W 0 0 H 0 0 cm /Im0 Do Q`), indirekten
+  Stream-Längen, OutputIntent, Info-Dictionary, optionalen XMP-Metadaten,
+  Querverweistabelle und deterministischer `/ID`; keine Schriften, keine
+  Transparenz, keine aktiven Inhalte – die Restriktionen von PDF/X-1a/3 sind
+  erfüllt.
+* **Verifikation:** Alle fünf Standards wurden per CLI mit dem Demo-Bild
+  erzeugt und mit pypdf strikt geparst: Header 1.3/1.4/1.6, Info-/XMP-
+  Identifikation, `FOGRA51`-OutputIntent mit 2.195.228-Byte-`/N 4`-ICC, Boxen,
+  8.938.600 dekomprimierte Bildbytes für 1.870 × 1.195 × 4 sowie
+  Beschnitt-Randwiederholung an allen vier Seiten bestätigt.
+
+**Tests:** `pdf::tests::standards_map_to_versions_and_identifiers`,
+`page_info_reports_common_units_and_bleed`,
+`output_condition_detects_fogra_profiles`,
+`timestamps_use_pdf_and_xmp_formats`, `text_strings_escape_or_use_utf16` und
+`export::tests::pdf_export_writes_pdfx_structure_and_edge_bleed` decken
+Standardzuordnung, Einheitenumrechnung, OutputIntent, xref-Offsets,
+Stream-Dekompression und Beschnittpixel ab.
+
 ## 3. Grenzen und Ausblick
 
 * Die Profile sind standardisierte Referenzdruckbedingungen, nicht die individuelle
@@ -402,8 +444,12 @@ eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
   Inspektor und Export exakt.
 * Der absolute Intent wird in der Softproof-Anzeige nicht als Papierweiß-Simulation
   dargestellt; die Anzeige bewertet die gedruckte Farbe relativ zum Medium.
-* Kein PDF/X-Export, keine Sonderfarben, kein Mehrfarben-ICC (> 4 Kanäle), keine
-  CMYK-Eingabefarbraumverwaltung (CMYK-Bilder werden vom Decoder nach RGB gewandelt).
+* Keine Sonderfarben, kein Mehrfarben-ICC (> 4 Kanäle), keine
+  CMYK-Eingabefarbraumverwaltung (CMYK-Bilder werden vom Decoder nach RGB
+  gewandelt). Der PDF/X-Export ist eine einzelne vollflächige Bildseite pro
+  Dokument (kein Vektor-Text, keine Druckmarken); Seitengrößen über dem
+  PDF/X-1/3-Seitenlimit (~5080 mm) brauchen eine kleinere Auflösung oder eine
+  separate Ausschießscheibe.
 * Die dekodierte Quelle bleibt geöffnet im Speicher (~3 Bytes/Pixel RGB8, ~6 Bytes/Pixel
   RGB16); das Laden sehr großer Dateien blockiert die GUI kurz, da synchron dekodiert
   wird. Exporte laufen bandweise und benötigen daher Platz auf der Zielplatte
@@ -411,8 +457,8 @@ eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
   ~2 GB Arbeitsspeicher aus. BigTIFF wird automatisch verwendet, sobald ein TIFF
   größer als 4 GiB wird.
 * Mögliche nächste Schritte: spektrale Separation, ICC-v4-PRMG, CAM16-UCS als
-  Vergleichsraum, neuronale Restfehlerkorrektur für sehr grobe Profile, PDF/X-4-
-  Ausgabe mit OutputIntent.
+  Vergleichsraum, neuronale Restfehlerkorrektur für sehr grobe Profile,
+  mehrseitige Ausschießscheiben und Druckmarken.
 
 ## 4. Quellen
 
@@ -445,3 +491,6 @@ eingebaute Template, CLI-Preset-Auflösung und Benutzer-Overrides ab.
     BPC-Implementierungen). <https://www.littlecms.com/>
 11. **ECI-Infoblatt PSO Coated v3** – Profilparameter (Schwarzstart 10 %, TAC 300 %,
     max. Schwarz 96 %), © 2015 European Color Initiative.
+12. **ISO 15930** – Graphic technology – Prepress digital data exchange using
+    PDF – Teile 1, 4, 6 und 7: PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2003 und
+    PDF/X-4.
