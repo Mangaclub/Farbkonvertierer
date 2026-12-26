@@ -5,7 +5,7 @@ edition = "2024"
 description = "ICC color-faithful RGB to CMYK converter with OKLCh gamut mapping, 3D LUT and selective color sliders"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/Mangaclub/Farbkonvertierer"
+repository = "https://github.com/Mangaclub/RGB-to-CMYK-Color-Converter"
 keywords = ["color", "cmyk", "icc", "oklab", "image"]
 categories = ["multimedia::images", "graphics"]
 

@@ -1,11 +1,11 @@
-# Farbkonvertierer
+# RGB to CMYK Color Converter
 
-**Color-faithful RGB → CMYK conversion in Rust** – real ICC profiles, OKLab/OKLCh gamut mapping, colorimetric GCR optimization, tetrahedral 3D LUTs, hue-selective color sliders and a crisp zoom/pan viewer for large images.
+**Farbkonvertierer** – color-faithful RGB → CMYK conversion in Rust – real ICC profiles, OKLab/OKLCh gamut mapping, colorimetric GCR optimization, tetrahedral 3D LUTs, hue-selective color sliders and a crisp zoom/pan viewer for large images.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#installation)
-[![Release](https://img.shields.io/github/v/release/Mangaclub/Farbkonvertierer?label=release)](https://github.com/Mangaclub/Farbkonvertierer/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Mangaclub/RGB-to-CMYK-Color-Converter?label=release)](https://github.com/Mangaclub/RGB-to-CMYK-Color-Converter/releases/latest)
 
 *English is the primary language of the application and documentation. A German overview is available in [README.de.md](README.de.md); the original German research notes live in [docs/forschung.md](docs/forschung.md).*
 
@@ -58,7 +58,7 @@
 
 ### Prebuilt binaries
 
-Archives for all supported platforms are attached to the [latest release](https://github.com/Mangaclub/Farbkonvertierer/releases/latest). The demo image and ECI profiles are embedded in every binary; each archive contains the executable, `README.md`, `README.de.md` and `LICENSE`.
+Archives for all supported platforms are attached to the [latest release](https://github.com/Mangaclub/RGB-to-CMYK-Color-Converter/releases/latest). The demo image and ECI profiles are embedded in every binary; each archive contains the executable, `README.md`, `README.de.md` and `LICENSE`.
 
 | Platform | Archive | Binary | Requirements |
 |---|---|---|---|
@@ -88,8 +88,8 @@ sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libxcb-render0-dev libxcb-
 ```
 
 ```powershell
-git clone https://github.com/Mangaclub/Farbkonvertierer.git
-cd Farbkonvertierer
+git clone https://github.com/Mangaclub/RGB-to-CMYK-Color-Converter.git
+cd RGB-to-CMYK-Color-Converter
 cargo build --release
 
 # Start the GUI (sample image loads automatically)

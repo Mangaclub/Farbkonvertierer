@@ -1,6 +1,6 @@
-# Farbkonvertierer
+# RGB to CMYK Color Converter
 
-**Farbtreue RGB → CMYK-Konvertierung in Rust** – mit echten ICC-Profilen, OKLab/OKLCh-Gamut-Mapping, farbmetrischer GCR-Optimierung, tetraedrischer 3D-LUT, hue-selektiven Farb-Sliders (z. B. nur Blautöne verschieben) und Zoom/Pan-Viewer für große Bilder.
+**Farbkonvertierer** – farbtreue RGB → CMYK-Konvertierung in Rust – mit echten ICC-Profilen, OKLab/OKLCh-Gamut-Mapping, farbmetrischer GCR-Optimierung, tetraedrischer 3D-LUT, hue-selektiven Farb-Sliders (z. B. nur Blautöne verschieben) und Zoom/Pan-Viewer für große Bilder.
 
 [English](README.md) · [Deutsch](README.de.md)
 
@@ -59,7 +59,7 @@
 
 ### Fertige Binaries
 
-Im [aktuellen Release](https://github.com/Mangaclub/Farbkonvertierer/releases/latest) stehen Archive für alle unterstützten Plattformen bereit. Demo-Bild und ECI-Profile sind in jedes Binary eingebettet; jedes Archiv enthält die ausführbare Datei, `README.md`, `README.de.md` und `LICENSE`.
+Im [aktuellen Release](https://github.com/Mangaclub/RGB-to-CMYK-Color-Converter/releases/latest) stehen Archive für alle unterstützten Plattformen bereit. Demo-Bild und ECI-Profile sind in jedes Binary eingebettet; jedes Archiv enthält die ausführbare Datei, `README.md`, `README.de.md` und `LICENSE`.
 
 | Plattform | Archiv | Binary | Voraussetzungen |
 |---|---|---|---|
@@ -89,8 +89,8 @@ sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libxcb-render0-dev libxcb-
 ```
 
 ```powershell
-git clone https://github.com/Mangaclub/Farbkonvertierer.git
-cd Farbkonvertierer
+git clone https://github.com/Mangaclub/RGB-to-CMYK-Color-Converter.git
+cd RGB-to-CMYK-Color-Converter
 cargo build --release
 
 # GUI starten (Beispielbild wird automatisch geladen)
